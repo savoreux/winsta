@@ -1,11 +1,11 @@
 import { useEffect, useMemo, type ReactNode } from "react";
 import {
-  LuArchiveRestore, LuArrowRight, LuFolderOpen, LuGithub, LuLoaderCircle, LuPackage, LuRefreshCw, LuShieldCheck,
+  LuArchiveRestore, LuArrowRight, LuFolderOpen, LuGithub, LuPackage, LuRefreshCw, LuShieldCheck,
   LuStar, LuTriangleAlert,
 } from "react-icons/lu";
 import { AppAction } from "../components/AppAction";
 import { ExternalLink } from "../components/ExternalLink";
-import { Button } from "../components/ui";
+import { Button, Spinner } from "../components/ui";
 import { CATALOG, CATEGORIES, SHORT_ID } from "../data/catalog";
 import { cx, formatCount, formatSize } from "../lib/format";
 import { t } from "../lib/i18n";
@@ -101,7 +101,7 @@ function ResultSection({ icon, title, busy, status, tone, children }: {
           {title}
         </h2>
         <p className={cx("flex items-center gap-1.5 text-sm", tone === "warning" ? "text-warning" : "text-mute")}>
-          {busy && <LuLoaderCircle className="size-3.5 animate-spin" aria-hidden />}
+          {busy && <Spinner className="size-3.5" />}
           {status}
         </p>
       </div>
@@ -223,7 +223,7 @@ function UpdateBanner() {
   if (status === "checking") {
     return (
       <div className="flex h-[76px] items-center gap-3 rounded-2xl border border-line bg-surface px-5 text-sm text-ink-2">
-        <LuLoaderCircle className="size-4 animate-spin text-accent" aria-hidden /> {t("Memeriksa update aplikasi terpasang…")}
+        <Spinner className="size-4 text-accent" /> {t("Memeriksa update aplikasi terpasang…")}
       </div>
     );
   }
@@ -266,7 +266,6 @@ function Spotlight() {
   ];
   return (
     <section className="relative overflow-hidden rounded-2xl border border-line bg-surface">
-      <div className="hero-stripes pointer-events-none absolute inset-0" aria-hidden />
       <div className="relative flex flex-col gap-5 p-6 lg:flex-row lg:items-center">
         <div className="min-w-0 flex-1">
           <h1 className="font-display text-2xl leading-tight font-semibold tracking-tight text-ink">
@@ -286,7 +285,7 @@ function Spotlight() {
         <button
           type="button"
           onClick={() => openDialog({ detail: featured.id })}
-          className="flex w-full flex-col rounded-xl border border-line bg-surface/90 p-4 text-left backdrop-blur transition-colors hover:border-accent lg:w-[340px]"
+          className="flex w-full flex-col rounded-xl bg-surface-2 p-4 text-left transition-colors hover:bg-surface-3 lg:w-[340px]"
         >
           <span className="block text-xs text-mute">{t("Aplikasi pilihan")} · {featured.publisher}</span>
           <span className="block font-semibold text-ink">{featured.name} {featured.versions[0] ?? ""}</span>

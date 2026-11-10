@@ -1,0 +1,51 @@
+# Changelog
+
+## 0.1.1
+
+### Fixed
+- **Rollback left the newer version installed.** Some apps (for example Audacity 3 and 4) use different
+  installers, so installing the older version put it next to the newer one instead of replacing it, and Winsta
+  kept treating the app as up to date. Rollback now removes the installed version first, then installs the
+  version you picked in the same folder, so only one version remains and the update shows up again. If the
+  install fails after the removal, **Try installing again** installs the chosen version without removing anything.
+- **Uninstall failed when several versions were installed side by side.** winget refuses a plain uninstall
+  in that case; Winsta now removes all versions, and the Installed list shows a "2 versions installed" badge.
+- **An older version installed again was treated as the latest.** Installing an older version from the
+  Install dialog no longer pins it silently, so its update shows on the Update page. Uninstall also
+  removes the winget pin left by an earlier rollback, and pinned apps now show "new version available · pinned".
+- **"Custom" location label on apps you never moved.** A rollback or pin copied the location Windows reported
+  (for example `C:\Program Files\7-Zip`) into Winsta's records, so it was labelled as a folder you chose.
+  "Custom" now only appears for folders picked in the Install dialog.
+- **Clearer uninstall errors.** winget's code 0x8A150030 ("uninstall command failed") now explains what to do.
+  If a rollback stops because the uninstaller failed, the current version is untouched and you can choose
+  **Install over the current version** instead.
+- **macOS builds offered as Windows files.** A file like `Openscreen-Mac-x64-2.2.2.zip` showed up as a
+  Windows portable .zip; files marked "mac" are now skipped.
+- **Every release of some GitHub apps showed the same version.** Tags such as `KytyPS5-2026-11-07-589bd14`
+  were read as version "5" (from the app's name). The repo name is now ignored, and date-based tags become
+  `2026.11.07.1432` (release date and time), so each release is listed separately and in order.
+- **"C:: 231.9 GB free"** for drives without a name now reads "C: 231.9 GB free".
+- **GitHub apps listed twice** when winget also recognised them (for example Openscreen). Winsta now matches
+  them by name, ignoring version and capitalisation, or by install folder, and shows them once.
+- **Apps briefly showed "Latest version" while updates were being checked**, for example right after a
+  rollback. The last known results stay on screen during a re-check, and unknown apps show "Checking…".
+- Installing an older version from GitHub no longer pins it, the same as winget installs.
+- English mode showed three Indonesian lines in Settings.
+- "1 apps", "1 repositories" and other singular/plural mistakes in English.
+- **Queue output** showed Indonesian lines (for example "Mengunduh … dari GitHub") in English mode.
+- **GitHub search** now finds repositories whose name starts with your search: "kyty" also finds KytyPS5.
+  Results are ranked by how well the name matches, then by stars, so popular projects are no longer pushed
+  out by many unstarred copies with the exact same name.
+
+### Added
+- **Winsta checks for its own updates.** When a new release is on GitHub you get a notification, a dot on
+  Settings, and an **Update** button that downloads the installer, checks its SHA-256 and installs it.
+  Works from 0.1.1 onwards.
+
+- **Restart notice.** When an installer or uninstaller needs Windows to restart to finish, Winsta shows a
+  notification and a banner listing the apps waiting for the restart.
+
+### Improved
+- Higher-contrast Support button, calmer Discover header, sentence-case badges, progress bars that read
+  out their task to screen readers, and a "reduce motion" mode that shows elapsed seconds instead of a
+  frozen spinner.

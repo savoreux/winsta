@@ -96,6 +96,11 @@ export interface Installed {
   pinned: boolean;
   /** Installer versi lama yang disimpan lokal, terbaru di depan. */
   archive: ArchivedVersion[];
+  /**
+   * Semua versi yang terpasang berdampingan, terbaru dulu. Hanya diisi bila lebih dari satu
+   * (mis. Audacity 3 dan 4 memakai installer berbeda, jadi rollback bisa meninggalkan keduanya).
+   */
+  versions?: string[];
 }
 
 /** Aplikasi yang dipasang di luar Winsta/winget: tampil, tapi tidak bisa dikelola. */
@@ -133,8 +138,12 @@ export interface Task {
   error?: string;
   createdAt: number;
   finishedAt?: number;
-  /** Rollback: uninstall versi aktif dulu. */
+  /** Rollback: uninstall versi aktif dulu (selalu, sejak 0.1.1). */
   uninstallFirst?: boolean;
+  /** Rollback: versi lama sudah terhapus; saat dicoba ulang, langsung pasang versi tujuan. */
+  oldRemoved?: boolean;
+  /** Windows perlu di-restart untuk menuntaskan tugas ini. */
+  restart?: boolean;
   /** Rollback: kunci versi setelah selesai. */
   pin?: boolean;
   /** Rollback: sumber versi tujuan. */

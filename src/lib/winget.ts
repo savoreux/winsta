@@ -33,7 +33,14 @@ export const winget = {
   versions: (id: string) => invoke<string[]>("winget_versions", { id }),
   install: (taskId: string, args: InstallArgs) => invoke<void>("winget_install", { taskId, args }),
   upgrade: (taskId: string, id: string) => invoke<void>("winget_upgrade", { taskId, id }),
-  uninstall: (taskId: string, id: string, interactive = false) => invoke<void>("winget_uninstall", { taskId, id, interactive }),
+  /**
+   * `version`: hapus satu versi saja bila beberapa terpasang berdampingan.
+   * `allVersions`: hapus semuanya (winget menolak uninstall biasa dalam keadaan itu).
+   */
+  uninstall: (taskId: string, id: string, o: { interactive?: boolean; version?: string; allVersions?: boolean } = {}) =>
+    invoke<void>("winget_uninstall", {
+      taskId, id, interactive: !!o.interactive, version: o.version ?? null, allVersions: !!o.allVersions,
+    }),
   /** Simpan installer versi tertentu ke folder arsip. */
   archive: (taskId: string, id: string, version: string, dir: string) =>
     invoke<void>("winget_archive", { taskId, id, version, dir }),

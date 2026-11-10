@@ -3,6 +3,7 @@ import { Button, Empty, PageHeader, Progress, Skeleton } from "../components/ui"
 import { cx, formatSize, timeAgo } from "../lib/format";
 import { t, tr } from "../lib/i18n";
 import {
+  KIND_LABEL,
   activeTaskFor, checkUpdates, pinnedUpdates, setPinned, setState, updateApps, updatesToRun, useStore,
   type UpdateInfo,
 } from "../state/store";
@@ -146,7 +147,7 @@ function UpdateRow({ u, keep, checked }: { u: UpdateInfo; keep: number; checked:
         </p>
         {task?.status === "running" && (
           <div className="mt-2 max-w-sm">
-            <Progress value={task.progress} />
+            <Progress value={task.progress} label={`${t(KIND_LABEL[task.kind])} ${u.app.name}`} />
             <p className="mt-1 text-xs text-ink-2">{tr(task.phase)}… {Math.round(task.progress)}%</p>
           </div>
         )}

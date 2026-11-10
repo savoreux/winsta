@@ -27,6 +27,22 @@ const COMMON: [&str; 2] = ["--accept-source-agreements", "--disable-interactivit
 const NO_PACKAGE_FOUND: u32 = 0x8A15_0014;
 const NO_APPLICABLE_UPDATE: u32 = 0x8A15_002B;
 const NO_APPLICABLE_INSTALLER: u32 = 0x8A15_0010;
+const UNINSTALL_FAILED: u32 = 0x8A15_0030;
+const REBOOT_TO_FINISH: u32 = 0x8A15_0109;
+const REBOOT_TO_INSTALL: u32 = 0x8A15_010A;
+const REBOOT_INITIATED: u32 = 0x8A15_010B;
+
+/// Baris status yang dikirim ke antrian saat Windows perlu di-restart. Winsta mengenalinya
+/// (persis teks ini) lalu menampilkan pemberitahuan restart.
+pub const RESTART_LINE: &str = "Windows perlu di-restart untuk menyelesaikan proses ini.";
+
+/// Output installer/uninstaller menyebut restart (winget mengikuti bahasa Windows).
+pub fn mentions_restart(lines: &[String]) -> bool {
+    lines.iter().any(|l| {
+        let l = l.to_lowercase();
+        l.contains("restart") || l.contains("reboot") || l.contains("mulai ulang") || l.contains("hidupkan ulang")
+    })
+}
 
 // ---------------------------------------------------------------------------
 // Membersihkan output terminal (spinner, \r, \b, kode ANSI)
@@ -503,6 +519,9 @@ fn explain(code: u32, lines: &[String]) -> String {
         NO_PACKAGE_FOUND => "Paket tidak ditemukan di sumber winget.".to_string(),
         NO_APPLICABLE_UPDATE => "Tidak ada update yang berlaku untuk paket ini.".to_string(),
         NO_APPLICABLE_INSTALLER => "Tidak ada installer yang cocok dengan pilihan ini (misalnya cakupan atau arsitektur). Coba lagi dengan cakupan Otomatis.".to_string(),
+        REBOOT_TO_INSTALL => "Restart Windows dulu, lalu coba lagi. Ada pemasangan sebelumnya yang menunggu restart.".to_string(),
+        UNINSTALL_FAILED if mentions_restart(lines) => "Uninstaller belum selesai karena Windows perlu di-restart (biasanya file aplikasinya sedang dipakai). Restart Windows, lalu coba lagi.".to_string(),
+        UNINSTALL_FAILED => "Uninstaller aplikasi ini gagal (kode 0x8A150030). Tutup aplikasinya, termasuk ikon di system tray, lalu coba lagi.".to_string(),
         _ => format!("winget gagal (kode 0x{code:08X})."),
     };
     let tail: Vec<&str> = lines.iter().map(|s| s.as_str()).filter(|s| !s.trim().is_empty()).collect();
@@ -584,7 +603,17 @@ fn execute(args: &[&str], on_line: &mut dyn FnMut(&str)) -> Result<(), String> {
     };
     let status = child.wait().map_err(|e| e.to_string())?;
     match exit_code(status) {
-        0 => Ok(()),
+        // Berhasil, tapi baru tuntas setelah restart.
+        REBOOT_TO_FINISH | REBOOT_INITIATED => {
+            on_line(RESTART_LINE);
+            Ok(())
+        }
+        0 => {
+            if mentions_restart(&lines) {
+                on_line(RESTART_LINE);
+            }
+            Ok(())
+        }
         code => Err(explain(code, &lines)),
     }
 }
@@ -644,8 +673,14 @@ pub fn list_installed() -> Result<Vec<Package>, String> {
     Ok(parse_table(&query(&with_common(vec!["list"]))?))
 }
 
+/// `--include-pinned`: paket yang dikunci tetap terlihat, agar Winsta bisa menampilkan
+/// "versi baru tersedia · dikunci" alih-alih menganggapnya sudah versi terbaru.
+/// winget lama (sebelum 1.5) belum mengenal opsi itu, jadi dicoba ulang tanpanya.
 pub fn list_upgrades() -> Result<Vec<Package>, String> {
-    Ok(parse_table(&query(&with_common(vec!["upgrade"]))?))
+    match query(&with_common(vec!["upgrade", "--include-pinned"])) {
+        Ok(lines) => Ok(parse_table(&lines)),
+        Err(_) => Ok(parse_table(&query(&with_common(vec!["upgrade"]))?)),
+    }
 }
 
 /// Paket terpasang yang dikenal sumber winget/msstore, lewat `winget export` (ID tidak terpotong).
@@ -716,10 +751,50 @@ pub fn uninstall_by_name(name: &str, on_line: &mut dyn FnMut(&str)) -> Result<()
     execute(&with_common(vec!["uninstall", "--name", name, "--exact", "--silent"]), on_line)
 }
 
-/// `interactive` = tampilkan jendela uninstaller (untuk aplikasi yang tidak terhapus lewat mode senyap).
-pub fn uninstall(id: &str, interactive: bool, on_line: &mut dyn FnMut(&str)) -> Result<(), String> {
-    let mode = if interactive { "--interactive" } else { "--silent" };
-    execute(&with_common(vec!["uninstall", "--id", id, "--exact", mode]), on_line)
+/// Pilihan uninstall.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct UninstallOpts<'a> {
+    pub id: &'a str,
+    /// Hapus hanya versi ini (bila beberapa versi terpasang berdampingan).
+    pub version: Option<&'a str>,
+    /// Hapus semua versi yang terpasang.
+    pub all_versions: bool,
+    /// Tampilkan jendela uninstaller (untuk aplikasi yang tidak terhapus lewat mode senyap).
+    pub interactive: bool,
+}
+
+pub fn uninstall_args<'a>(o: &UninstallOpts<'a>) -> Vec<&'a str> {
+    let mut a = with_common(vec!["uninstall", "--id", o.id, "--exact"]);
+    if let Some(v) = o.version {
+        a.extend(["--version", v]);
+    } else if o.all_versions {
+        a.push("--all-versions");
+    }
+    a.push(if o.interactive { "--interactive" } else { "--silent" });
+    a
+}
+
+/// winget menolak uninstall bila beberapa versi terpasang berdampingan (mis. Audacity 3 dan 4
+/// yang memakai installer berbeda) dan menyarankan `--version` atau `--all-versions`.
+pub fn asks_for_version(err: &str) -> bool {
+    let e = err.to_lowercase();
+    e.contains("--all-versions") || e.contains("multiple versions") || e.contains("multiple installed")
+}
+
+pub fn uninstall(o: &UninstallOpts, on_line: &mut dyn FnMut(&str)) -> Result<(), String> {
+    let result = match execute(&uninstall_args(o), on_line) {
+        Err(e) if o.version.is_none() && !o.all_versions && asks_for_version(&e) => {
+            on_line("Beberapa versi terpasang; menghapus semuanya");
+            execute(&uninstall_args(&UninstallOpts { all_versions: true, ..*o }), on_line)
+        }
+        r => r,
+    };
+    // Kunci versi dari winget tetap tersimpan setelah aplikasinya dihapus, lalu diam-diam
+    // menyembunyikan update saat aplikasi itu dipasang lagi. Lepas bila semuanya sudah terhapus.
+    if result.is_ok() && o.version.is_none() {
+        let _ = pin_remove(o.id);
+    }
+    result
 }
 
 /// Simpan installer versi tertentu ke folder arsip (dipakai sebelum update).
@@ -747,6 +822,35 @@ mod tests {
 
     fn lines(s: &str) -> Vec<String> {
         s.split('\n').map(render_line).collect()
+    }
+
+    #[test]
+    fn explains_restart_and_uninstall_failures() {
+        let restart = vec!["Restart your PC to finish uninstallation.".to_string()];
+        assert!(mentions_restart(&restart));
+        assert!(explain(UNINSTALL_FAILED, &restart).starts_with("Uninstaller belum selesai karena Windows perlu di-restart"));
+        assert!(explain(UNINSTALL_FAILED, &[]).starts_with("Uninstaller aplikasi ini gagal"));
+        assert!(explain(REBOOT_TO_INSTALL, &[]).starts_with("Restart Windows dulu"));
+        assert!(!mentions_restart(&["Successfully installed".to_string()]));
+    }
+
+    #[test]
+    fn uninstall_args_pick_version_or_all() {
+        let base = UninstallOpts { id: "Audacity.Audacity", ..Default::default() };
+        assert_eq!(uninstall_args(&base).join(" "), "uninstall --id Audacity.Audacity --exact --accept-source-agreements --disable-interactivity --silent");
+        let one = UninstallOpts { version: Some("4.0.2.263060742"), ..base };
+        assert!(uninstall_args(&one).join(" ").contains("--version 4.0.2.263060742"));
+        assert!(!uninstall_args(&one).contains(&"--all-versions"));
+        let all = UninstallOpts { all_versions: true, interactive: true, ..base };
+        let a = uninstall_args(&all);
+        assert!(a.contains(&"--all-versions") && a.contains(&"--interactive") && !a.contains(&"--silent"));
+    }
+
+    #[test]
+    fn detects_multiple_versions_error() {
+        let err = "winget gagal (kode 0x8A150109).\n\nMultiple versions of this package are installed. Either refine the search, pass the `--version` argument to select one, or pass the `--all-versions` flag to uninstall all of them.";
+        assert!(asks_for_version(err));
+        assert!(!asks_for_version("winget gagal (kode 0x8A150014).\n\nNo installed package found matching input criteria."));
     }
 
     #[test]

@@ -5,7 +5,8 @@ import { useRef, useSyncExternalStore } from "react";
 import { CATALOG } from "../data/catalog";
 import { DEFAULT_SETTINGS, DEMO_DRIVES, UNMANAGED, fakeSha, seedInstalled, seedLog } from "../data/seed";
 import { compareVersions, expandPath, folderName, glyphOf, hueOf, joinPath, nameKey, setLocalAppData } from "../lib/format";
-import { t as tx } from "../lib/i18n";
+import { t as tx, tr } from "../lib/i18n";
+import { WINSTA_REPO, WINSTA_VERSION } from "../lib/version";
 import { isNative, listen } from "../lib/native";
 import type {
   App, CheckStatus, Drive, GhInstallResult, GhRecord, GhTaskAsset, Installed, LogEntry, ScopeChoice, Settings, Task,
@@ -58,6 +59,13 @@ export interface AppRecord {
   scope: Installed["scope"];
   pinned: boolean;
   installedAt: number;
+  /** Versi terakhir yang dipasang lewat Winsta; dipakai bila Windows mencatat beberapa versi. */
+  version?: string;
+  /**
+   * `path` dipilih sendiri lewat dialog Install. Catatan dari rollback atau kunci versi hanya
+   * menyalin lokasi yang dibaca dari Windows, jadi tidak dihitung sebagai lokasi "Kustom".
+   */
+  chosen?: boolean;
 }
 
 type Status = "idle" | "loading" | "done" | "error";
@@ -96,6 +104,22 @@ export interface State {
   toasts: Toast[];
   queueOpen: boolean;
   selectedUpdates: string[];
+  /** Versi baru Winsta sendiri (dari rilis GitHub savoreux/winsta). */
+  self: SelfUpdate;
+  /** Aplikasi yang menunggu restart Windows untuk menuntaskan install, update, atau uninstall. */
+  restart: string[];
+}
+
+export interface SelfUpdate {
+  status: "idle" | "checking" | "current" | "available" | "installing" | "error";
+  latest?: string;
+  notesUrl?: string;
+  /** File MSI rilis terbaru; kosong bila rilisnya tidak punya MSI. */
+  asset?: { url: string; size: number; digest?: string };
+  checkedAt?: number;
+  /** Baris status terakhir saat mengunduh dan memasang. */
+  progress?: string;
+  error?: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -175,6 +199,8 @@ let state: State = {
   toasts: [],
   queueOpen: false,
   selectedUpdates: [],
+  self: { status: "idle" },
+  restart: [],
 };
 
 gh.setToken(state.settings.githubToken);
@@ -263,6 +289,19 @@ function withPackages(apps: Record<string, App>, pkgs: WingetPackage[]): Record<
   return out;
 }
 
+/**
+ * Aplikasi yang dipasang dari GitHub juga tercatat di Windows, dan winget kadang mengenalinya
+ * sebagai paketnya sendiri (Openscreen → OpenScreen.OpenScreen). Tampilkan sekali saja, sebagai
+ * aplikasi GitHub: cocokkan nama tanpa versi/arsitektur/huruf besar, atau folder install-nya.
+ */
+export function isGithubDuplicate(name: string, location: string | undefined, recs: Pick<GhRecord, "displayName" | "name" | "path">[]): boolean {
+  const key = nameKey(name);
+  return recs.some((r) =>
+    (!!key && [r.displayName, r.name].some((n) => !!n && nameKey(n) === key))
+    || (!!location && !!r.path && samePath(location, r.path)),
+  );
+}
+
 function samePath(a: string, b: string): boolean {
   const n = (p: string) => expandPath(p).replace(/[\\/]+$/, "").toLowerCase();
   return n(a) === n(b);
@@ -308,7 +347,9 @@ export interface UpdateInfo {
 
 /** Update hanya diketahui setelah pengecekan selesai. */
 export function availableUpdates(s: State): UpdateInfo[] {
-  if (s.check.status !== "done") return [];
+  // Selama cek ulang (atau setelah gagal) pakai hasil cek terakhir, supaya update yang sudah
+  // diketahui tidak hilang sesaat dan aplikasi tidak tampil "Versi terbaru" sebelum waktunya.
+  if (s.check.status === "idle") return [];
   const out: UpdateInfo[] = [];
   for (const inst of Object.values(s.installed)) {
     const app = s.apps[inst.appId];
@@ -524,16 +565,30 @@ export function latestGhRelease(s: State, appId: string): gh.GhRelease | undefin
 /** Cek update aplikasi GitHub yang terpasang (satu permintaan per repo, 304 tidak dihitung). */
 async function refreshGithubLatest() {
   const latest: Record<string, string> = {};
+  const renamed: Record<string, string> = {};
   for (const rec of Object.values(state.gh.records)) {
     try {
       const list = await loadReleases(rec.appId, true);
       const top = list.find((r) => r.assets.length);
       if (top) latest[rec.appId] = top.version;
+      // Cara membaca versi dari tag bisa berubah antarversi Winsta (mis. "KytyPS5-2026-11-07-…"
+      // dulu terbaca "5"). Samakan catatan lewat tag-nya, supaya tidak muncul update palsu.
+      const same = rec.tag ? list.find((r) => r.tag === rec.tag) : undefined;
+      if (same && same.version !== rec.version) renamed[rec.appId] = same.version;
     } catch {
       /* lewati repo yang gagal; lainnya tetap dicek */
     }
   }
-  setState((s) => ({ latest: { ...s.latest, ...latest } }));
+  setState((s) => {
+    const records = { ...s.gh.records };
+    const installed = { ...s.installed };
+    for (const [id, version] of Object.entries(renamed)) {
+      if (!records[id]) continue;
+      records[id] = { ...records[id], version };
+      installed[id] = installedFromRecord(records[id]);
+    }
+    return { latest: { ...s.latest, ...latest }, gh: { ...s.gh, records }, installed };
+  });
 }
 
 /** Pilih file untuk update/rollback: sejenis dan searsitektur dengan yang terpasang. */
@@ -621,8 +676,116 @@ export async function startup() {
   } catch {
     setState((s) => ({ engine: { ...s.engine, kind: "cli" } }));
   }
+  if (state.settings.checkOnLaunch) void checkSelfUpdate();
   await scanInstalled();
   if (state.settings.checkOnLaunch) await checkUpdates();
+}
+
+// ---------------------------------------------------------------------------
+// Versi baru Winsta sendiri. Diperiksa saat dibuka (paling sering tiap 6 jam) lewat rilis
+// GitHub; tanpa proses latar belakang. Hasil disimpan agar notifikasi muncul sekali per versi.
+// ---------------------------------------------------------------------------
+const SELF_KEY = "winsta.self";
+const SELF_EVERY = 6 * 60 * 60 * 1000;
+
+interface SelfSaved {
+  checkedAt?: number;
+  latest?: string;
+  notesUrl?: string;
+  asset?: SelfUpdate["asset"];
+  /** Versi yang notifikasinya sudah pernah ditampilkan. */
+  notified?: string;
+}
+
+function readSelf(): SelfSaved {
+  try {
+    return JSON.parse(localStorage.getItem(SELF_KEY) ?? "{}") as SelfSaved;
+  } catch {
+    return {};
+  }
+}
+
+function writeSelf(v: SelfSaved) {
+  try {
+    localStorage.setItem(SELF_KEY, JSON.stringify(v));
+  } catch {
+    /* abaikan */
+  }
+}
+
+function setSelf(patch: Partial<SelfUpdate>) {
+  setState((s) => ({ self: { ...s.self, ...patch } }));
+}
+
+function applySelf(r: SelfSaved, manual: boolean) {
+  const newer = !!r.latest && compareVersions(r.latest, WINSTA_VERSION) > 0;
+  setSelf({ status: newer ? "available" : "current", latest: r.latest, notesUrl: r.notesUrl, asset: r.asset, checkedAt: r.checkedAt, error: undefined });
+  if (newer && (manual || readSelf().notified !== r.latest)) {
+    writeSelf({ ...readSelf(), notified: r.latest });
+    toast(
+      {
+        tone: "info",
+        title: tx("Winsta {v} tersedia", { v: r.latest! }),
+        body: tx("Kamu memakai versi {v}. Update dari Pengaturan, cukup satu klik.", { v: WINSTA_VERSION }),
+        action: { label: "Lihat", run: () => go("settings") },
+      },
+      12000,
+    );
+  } else if (!newer && manual) {
+    toast({ tone: "success", title: tx("Winsta sudah versi terbaru ({v})", { v: WINSTA_VERSION }) });
+  }
+}
+
+/** Periksa rilis terbaru Winsta di GitHub. `manual`: dari tombol, abaikan jeda 6 jam. */
+export async function checkSelfUpdate(manual = false) {
+  if (state.mode !== "native" || state.self.status === "checking" || state.self.status === "installing") return;
+  const saved = readSelf();
+  if (!manual && saved.checkedAt && Date.now() - saved.checkedAt < SELF_EVERY) {
+    applySelf(saved, false);
+    return;
+  }
+  setSelf({ status: "checking", error: undefined });
+  try {
+    const rel = (await gh.getReleases(WINSTA_REPO.owner, WINSTA_REPO.repo))[0];
+    const msi = rel?.assets.find((a) => a.kind === "msi" && (a.arch === "x64" || a.arch === "any"));
+    const result: SelfSaved = {
+      checkedAt: Date.now(),
+      latest: rel?.version,
+      notesUrl: rel?.htmlUrl,
+      asset: msi ? { url: msi.url, size: msi.size, digest: msi.digest } : undefined,
+    };
+    writeSelf({ ...readSelf(), ...result });
+    applySelf(result, manual);
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    setSelf({ status: "error", error: msg });
+    if (manual) toast({ tone: "error", title: tx("Versi Winsta tidak bisa diperiksa"), body: tr(msg) });
+  }
+}
+
+/** Unduh MSI baru, cocokkan SHA-256, lalu Winsta ditutup dan installer berjalan. */
+export async function installSelfUpdate() {
+  const s = state.self;
+  if (state.mode !== "native" || s.status !== "available" || !s.asset) return;
+  if (state.tasks.some((x) => x.status === "running" || x.status === "queued")) {
+    toast({ tone: "error", title: tx("Tunggu antrian selesai dulu"), body: tx("Winsta akan ditutup sebentar saat versi baru dipasang.") });
+    return;
+  }
+  const taskId = `self-${Date.now()}`;
+  const off = await listen<{ taskId: string; line: string }>(WINGET_LOG_EVENT, (p) => {
+    if (p.taskId === taskId) setSelf({ progress: p.line });
+  });
+  setSelf({ status: "installing", progress: undefined, error: undefined });
+  try {
+    await invoke("self_update", { taskId, args: { url: s.asset.url, size: s.asset.size, digest: s.asset.digest ?? "" } });
+    setSelf({ progress: "Menutup Winsta untuk memasang versi baru" });
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    setSelf({ status: "available", progress: undefined, error: msg });
+    toast({ tone: "error", title: tx("Update Winsta gagal"), body: tr(msg) });
+  } finally {
+    off();
+  }
 }
 
 /** Baca semua aplikasi yang terpasang di Windows lewat `winget list`. */
@@ -639,9 +802,23 @@ export async function scanInstalled() {
     const records = { ...s.records };
     const ignored: string[] = [];
     // Aplikasi dari GitHub juga tercatat di Windows: tampilkan sekali saja, sebagai aplikasi GitHub.
-    const ghNames = new Set(Object.values(s.gh.records).map((r) => norm(r.displayName ?? "")).filter(Boolean));
-    for (const p of pkgs) {
-      if (ghNames.has(norm(p.name))) continue;
+    const ghRecs = Object.values(s.gh.records);
+    // Satu ID bisa muncul beberapa kali bila beberapa versi terpasang berdampingan.
+    const sideBySide = groupVersions(pkgs.filter((p) => p.source));
+    const seen = new Set<string>();
+    for (const p0 of pkgs) {
+      if (isGithubDuplicate(p0.name, matchLocation(p0.name, locs), ghRecs)) continue;
+      let p = p0;
+      let versions: string[] | undefined;
+      if (p0.source) {
+        if (seen.has(p0.id)) continue;
+        seen.add(p0.id);
+        const all = sideBySide.get(p0.id) ?? [p0];
+        if (all.length > 1) {
+          p = pickActive(all, s.records[p0.id]?.version);
+          versions = all.map((x) => x.version);
+        }
+      }
       const found = matchLocation(p.name, locs);
       if (p.source) {
         const rec = s.records[p.id];
@@ -660,6 +837,7 @@ export async function scanInstalled() {
           installedAt: rec?.installedAt ?? 0,
           pinned: rec?.pinned ?? false,
           archive: [],
+          versions,
         };
       } else {
         const name = p.name.replace(/…$/, "").trim();
@@ -815,13 +993,18 @@ export function updateApps(appIds: string[]) {
   setState({ selectedUpdates: [] });
 }
 
-export function rollbackApp(appId: string, opt: { version: string; fromArchive: boolean; uninstallFirst: boolean; pin: boolean }) {
+/**
+ * Rollback = hapus versi yang terpasang, lalu pasang versi pilihan. Jadi hanya satu versi yang
+ * tersisa, dan Winsta membaca versi yang benar (beberapa installer, mis. Audacity 3 dan 4, tidak
+ * saling menimpa, sehingga memasang di atasnya meninggalkan dua versi).
+ */
+export function rollbackApp(appId: string, opt: { version: string; fromArchive: boolean; pin: boolean }) {
   const inst = state.installed[appId];
   if (!inst) return;
   enqueue({
     kind: "rollback", appId, targetVersion: opt.version, fromVersion: inst.version,
     path: inst.path, scope: inst.scope === "unknown" ? "auto" : inst.scope, fromArchive: opt.fromArchive,
-    uninstallFirst: opt.uninstallFirst, pin: opt.pin,
+    uninstallFirst: true, pin: opt.pin,
   });
 }
 
@@ -910,7 +1093,7 @@ export function retryTask(id: string, patch: Partial<Task> = {}) {
   setState((s) => ({ tasks: s.tasks.filter((x) => x.id !== id) }));
   enqueue({
     kind: t.kind, appId: t.appId, targetVersion: t.targetVersion, fromVersion: t.fromVersion,
-    path: t.path, scope: t.scope, uninstallFirst: t.uninstallFirst, pin: t.pin,
+    path: t.path, scope: t.scope, uninstallFirst: t.uninstallFirst, oldRemoved: t.oldRemoved, pin: t.pin,
     fromArchive: t.fromArchive, dropArchive: t.dropArchive, interactive: t.interactive, ...patch,
   });
 }
@@ -949,7 +1132,7 @@ export async function setPinned(appId: string, pinned: boolean) {
 
 function recordOf(s: State, appId: string): AppRecord {
   const inst = s.installed[appId];
-  return s.records[appId] ?? { path: inst?.path ?? "", scope: inst?.scope ?? "unknown", pinned: inst?.pinned ?? false, installedAt: inst?.installedAt ?? 0 };
+  return s.records[appId] ?? { path: "", scope: inst?.scope ?? "unknown", pinned: inst?.pinned ?? false, installedAt: inst?.installedAt ?? 0 };
 }
 
 export function defaultInstallPath(app: App, root = state.settings.defaultRoot) {
@@ -979,6 +1162,7 @@ async function runNativeQueue() {
         const rec = state.gh.records[t.appId];
         await runWinget(t);
         finish(t, true);
+        if (currentTask(t).restart) markRestart(app?.name ?? t.appId);
         if (t.kind === "uninstall") {
           removed.push({
             appId: t.appId, name: rec?.displayName || app?.name || t.appId, publisher: app?.publisher ?? "",
@@ -986,7 +1170,9 @@ async function runNativeQueue() {
           });
         }
       } catch (e) {
-        finish(t, false, cleanError(e));
+        const msg = cleanError(e);
+        finish(t, false, msg);
+        if (currentTask(t).restart || needsRestart(msg)) markRestart(state.apps[t.appId]?.name ?? t.appId);
       }
       changed = true;
     }
@@ -1028,9 +1214,10 @@ async function runGithub(t: Task) {
     patchTask(t.id, { gh: asset });
   }
   // Installer biasa: uninstall dulu bila diminta (aplikasi portable diganti utuh oleh Rust).
-  if (t.kind === "rollback" && t.uninstallFirst && rec && !rec.kind.startsWith("portable") && rec.displayName) {
-    patchTask(t.id, { phase: "Uninstall versi aktif", progress: 5 });
+  if (t.kind === "rollback" && t.uninstallFirst && !currentTask(t).oldRemoved && rec && !rec.kind.startsWith("portable") && rec.displayName) {
+    patchTask(t.id, { phase: tx("Menghapus versi {v}", { v: t.fromVersion ?? "" }), progress: 5 });
     await invoke("gh_uninstall", { taskId: t.id, args: { kind: rec.kind, path: rec.path, displayName: rec.displayName, name } });
+    patchTask(t.id, { oldRemoved: true });
   }
   const ref = gh.parseGhAppId(t.appId)!;
   const result = await invoke<GhInstallResult>("gh_install", {
@@ -1055,23 +1242,116 @@ async function runWinget(t: Task) {
     case "update":
       await winget.upgrade(t.id, id);
       return;
-    case "uninstall":
-      await winget.uninstall(t.id, id, !!t.interactive);
+    case "uninstall": {
+      const many = (state.installed[id]?.versions?.length ?? 0) > 1;
+      await winget.uninstall(t.id, id, { interactive: !!t.interactive, allVersions: many });
       return;
+    }
     case "rollback":
-      if (t.uninstallFirst) {
-        patchTask(t.id, { phase: "Uninstall versi aktif", progress: 5 });
-        await winget.uninstall(t.id, id);
+      // 1) Hapus versi yang terpasang (semua versi, bila ada yang berdampingan).
+      if (t.uninstallFirst && !currentTask(t).oldRemoved) {
+        patchTask(t.id, { phase: tx("Menghapus versi {v}", { v: t.fromVersion ?? "" }), progress: 5 });
+        const many = (state.installed[id]?.versions?.length ?? 0) > 1;
+        try {
+          await winget.uninstall(t.id, id, { allVersions: many });
+        } catch (e) {
+          // Sudah tidak terpasang (mis. dihapus manual): lanjut pasang versi pilihan.
+          if (!isNotInstalled(e)) throw e;
+        }
+        patchTask(t.id, { oldRemoved: true });
       }
-      patchTask(t.id, { phase: "Melepas kunci versi" });
+      // 2) Pasang versi pilihan di folder yang sama.
+      patchTask(t.id, { phase: tx("Memasang versi {v}", { v: t.targetVersion }), progress: 30 });
       await winget.setPinned(id, false).catch(() => {});
-      await winget.install(t.id, { id, version: t.targetVersion, location, scope, force: true });
+      try {
+        await winget.install(t.id, { id, version: t.targetVersion, location, scope, force: true });
+      } catch (e) {
+        if (!currentTask(t).oldRemoved) throw e;
+        throw new Error(`Versi ${t.fromVersion} sudah dihapus, tapi versi ${t.targetVersion} gagal dipasang. ${cleanError(e)}`);
+      }
+      // Jaga-jaga bila uninstaller meninggalkan versi lama.
+      await removeReplacedVersion(t);
       if (t.pin) {
         patchTask(t.id, { phase: "Mengunci versi", progress: 98 });
         await winget.setPinned(id, true);
       }
       return;
   }
+}
+
+/**
+ * Rollback memasang versi lama di atas versi aktif. Sebagian installer (mis. Audacity 3 → 4
+ * memakai installer berbeda) tidak menimpa versi baru, jadi keduanya terpasang berdampingan:
+ * file lama tertinggal dan Winsta membaca versi yang salah. Hapus versi yang digantikan.
+ */
+async function removeReplacedVersion(t: Task) {
+  const from = t.fromVersion;
+  if (!from || from === t.targetVersion) return;
+  patchTask(t.id, { phase: "Memeriksa versi yang terpasang", progress: 94 });
+  const mine = (await winget.listInstalled().catch(() => [] as WingetPackage[])).filter((p) => p.id === t.appId);
+  if (!replacedStillInstalled(mine.map((p) => p.version), from)) return;
+  patchTask(t.id, { phase: tx("Menghapus versi {v}", { v: from }), progress: 95 });
+  try {
+    await winget.uninstall(t.id, t.appId, { version: from });
+  } catch {
+    const name = state.apps[t.appId]?.name ?? t.appId;
+    toast({
+      tone: "error",
+      title: tx("{name} {v} masih terpasang", { name, v: from }),
+      body: tx("Versi {to} sudah terpasang, tapi versi {v} tidak bisa dihapus otomatis. Hapus lewat Settings > Apps di Windows.", { to: t.targetVersion, v: from }),
+    }, 15000);
+  }
+}
+
+/** Baris status dari Rust (winget::RESTART_LINE) saat Windows perlu di-restart. */
+export const RESTART_LINE = "Windows perlu di-restart untuk menyelesaikan proses ini.";
+
+/** Pesan error yang berarti Windows harus di-restart dulu. */
+export function needsRestart(message: string): boolean {
+  return /Windows perlu di-restart|Restart Windows dulu/i.test(message);
+}
+
+/** Catat aplikasi yang menunggu restart dan beri tahu pengguna (sekali per aplikasi). */
+function markRestart(name: string) {
+  if (state.restart.includes(name)) return;
+  setState((s) => ({ restart: [...s.restart, name] }));
+  toast({
+    tone: "info",
+    title: tx("Restart Windows untuk menuntaskan {name}", { name }),
+    body: tx("Simpan pekerjaanmu dulu. Setelah restart, buka Winsta lagi untuk memeriksa hasilnya."),
+  }, 15000);
+}
+
+export function dismissRestart() {
+  setState({ restart: [] });
+}
+
+/** Keadaan tugas terbaru (patchTask tidak mengubah objek `t` yang sedang dipegang). */
+function currentTask(t: Task): Task {
+  return state.tasks.find((x) => x.id === t.id) ?? t;
+}
+
+/** winget: tidak ada paket terpasang yang cocok. */
+export function isNotInstalled(e: unknown): boolean {
+  return /0x8A150014|Paket tidak ditemukan|No installed package/i.test(cleanError(e));
+}
+
+/** Versi yang digantikan rollback masih ada di samping versi lain. */
+export function replacedStillInstalled(installedVersions: string[], from: string): boolean {
+  return installedVersions.includes(from) && installedVersions.some((v) => v !== from);
+}
+
+/** Kelompokkan baris `winget list` per ID; versi terbaru dulu. */
+export function groupVersions(pkgs: WingetPackage[]): Map<string, WingetPackage[]> {
+  const m = new Map<string, WingetPackage[]>();
+  for (const p of pkgs) m.set(p.id, [...(m.get(p.id) ?? []), p]);
+  for (const list of m.values()) list.sort((a, b) => compareVersions(b.version, a.version));
+  return m;
+}
+
+/** Dari beberapa versi berdampingan: yang terakhir dipasang lewat Winsta, atau yang terbaru. */
+export function pickActive(all: WingetPackage[], recorded?: string): WingetPackage {
+  return all.find((p) => p.version === recorded) ?? all[0];
 }
 
 const UNIT_MB: Record<string, number> = { kb: 1 / 1024, mb: 1, gb: 1024 };
@@ -1115,6 +1395,7 @@ export function interpretLine(line: string, t: Pick<Task, "phase" | "progress" |
 function onWingetLine({ taskId, line }: { taskId: string; line: string }) {
   const t = state.tasks.find((x) => x.id === taskId);
   if (!t) return;
+  if (line === RESTART_LINE) patchTask(taskId, { restart: true });
   const next = interpretLine(line, t);
   patchTask(taskId, { ...next, log: [...(t.log ?? []), line].slice(-300) });
 }
@@ -1194,11 +1475,12 @@ function finish(taskIn: Task, ok: boolean, error?: string) {
 
   switch (task.kind) {
     case "install": {
-      const newest = app?.versions[0] ?? target;
       const scope = task.scope === "auto" ? "unknown" : task.scope;
-      const pinned = !!task.targetVersion && compareVersions(newest, task.targetVersion) > 0;
+      // Versi lama yang dipasang lewat dialog Install tidak dikunci: update-nya tetap tampil
+      // di halaman Update. Mengunci versi hanya lewat Rollback (kotak "Kunci versi ini").
+      const pinned = false;
       installed[task.appId] = { appId: task.appId, version: target, path: task.path, scope, installedAt: now, pinned, archive: [] };
-      records[task.appId] = { path: task.path, scope, pinned, installedAt: now };
+      records[task.appId] = { path: task.path, scope, pinned, installedAt: now, version: target, chosen: !!task.path };
       const ver = task.targetVersion ? ` ${task.targetVersion}` : "";
       // Di mode native lokasi akhirnya diperiksa saat pindai ulang (installer bisa mengabaikan --location).
       text = task.path && demo ? `${name}${ver} dipasang di ${task.path}` : `${name}${ver} terpasang`;
@@ -1212,6 +1494,7 @@ function finish(taskIn: Task, ok: boolean, error?: string) {
         };
       }
       delete latest[task.appId];
+      if (records[task.appId]) records[task.appId] = { ...records[task.appId], version: target };
       text = `${name} diperbarui ${task.fromVersion} → ${target}`;
       action = { label: `Kembalikan ke ${task.fromVersion}`, run: () => openDialog({ rollback: task.appId }) };
       break;
@@ -1222,7 +1505,7 @@ function finish(taskIn: Task, ok: boolean, error?: string) {
           ...cur, version: target, installedAt: now, pinned: !!task.pin,
           archive: [...archived(cur.version), ...cur.archive.filter((a) => a.version !== target)].slice(0, keep),
         };
-        records[task.appId] = { ...recordOf(state, task.appId), pinned: !!task.pin };
+        records[task.appId] = { ...recordOf(state, task.appId), pinned: !!task.pin, version: target };
       }
       text = `${name} dikembalikan ke ${target} (dari ${task.fromVersion})${task.pin ? " · versi dikunci" : ""}`;
       break;
@@ -1274,11 +1557,11 @@ function finish(taskIn: Task, ok: boolean, error?: string) {
         displayName: res?.displayName ?? prev?.displayName,
         exe: res?.exe ?? prev?.exe,
         installedAt: now,
-        // Versi lama yang dipasang sengaja (install atau rollback) dikunci agar tidak langsung ikut Update semua.
+        // Hanya rollback yang bisa mengunci versi (kotak "Kunci versi ini"); install versi lama tidak.
         pinned: task.kind === "rollback"
           ? !!task.pin
           : task.kind === "install"
-            ? compareVersions(latestGhRelease(state, task.appId)?.version ?? target, target) > 0
+            ? false
             : prev?.pinned ?? false,
       };
       ghRecords[task.appId] = rec;
@@ -1305,8 +1588,13 @@ export function retryAction(task: Task, error?: string): { label: string; run: (
   if (task.kind === "uninstall" && !task.interactive && !isGhId(task.appId)) {
     return { label: "Uninstall dengan jendela installer", run: () => retryTask(task.id, { interactive: true }) };
   }
-  if (task.kind === "rollback" && !task.uninstallFirst) {
-    return { label: "Coba lagi dengan uninstall dulu", run: () => retryTask(task.id, { uninstallFirst: true }) };
+  if (task.kind === "rollback" && task.oldRemoved) {
+    return { label: "Coba pasang lagi", run: () => retryTask(task.id) };
+  }
+  if (task.kind === "rollback" && task.uninstallFirst && !isGhId(task.appId) && !needsRestart(error ?? "")) {
+    // Uninstaller gagal: versi aktif masih utuh, jadi aman memasang versi lama di atasnya.
+    // Bila keduanya lalu terpasang berdampingan, versi baru dihapus setelahnya.
+    return { label: "Pasang di atas versi sekarang", run: () => retryTask(task.id, { uninstallFirst: false }) };
   }
   return { label: "Coba lagi", run: () => retryTask(task.id) };
 }

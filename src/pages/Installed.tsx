@@ -206,8 +206,10 @@ function PathCell({ path, custom }: { path: string; custom?: boolean }) {
 function Row({ inst, app, keep, root, demo }: { inst: Inst; app: App; keep: number; root: string; demo: boolean }) {
   const task = useStore((s) => activeTaskFor(s, app.id));
   const update = useStore((s) => availableUpdates(s).find((u) => u.app.id === app.id));
+  // Belum ada hasil cek untuk aplikasi ini (cek pertama atau cek ulang setelah install/rollback).
+  const checking = useStore((s) => s.check.status === "checking" || (s.mode === "native" && s.check.status === "idle"));
   const rollbackable = useStore((s) => canRollback(s, app.id));
-  const chosen = useStore((s) => s.records[app.id]?.path);
+  const chosen = useStore((s) => (s.records[app.id]?.chosen ? s.records[app.id]?.path : undefined));
   const outsideRoot = (p: string) => !expandPath(p).toLowerCase().startsWith(expandPath(root).toLowerCase());
   // "Kustom" = folder yang dipilih sendiri saat install lewat Winsta, di luar folder default.
   const custom = demo
@@ -222,6 +224,11 @@ function Row({ inst, app, keep, root, demo }: { inst: Inst; app: App; keep: numb
           <p className="flex items-center gap-2 font-medium text-ink">
             <span className="truncate">{app.name}</span>
             {inst.pinned && <Badge tone="neutral"><LuLock className="size-3" aria-hidden />{t("Dikunci")}</Badge>}
+            {inst.versions && inst.versions.length > 1 && (
+              <span title={t("Terpasang berdampingan: {list}. Uninstall menghapus semuanya.", { list: inst.versions.join(", ") })}>
+                <Badge tone="warning">{t("{n} versi terpasang", { n: inst.versions.length })}</Badge>
+              </span>
+            )}
           </p>
           <p className="truncate text-xs text-mute tabular-nums">v{inst.version} · {scope}</p>
         </div>
@@ -244,6 +251,8 @@ function Row({ inst, app, keep, root, demo }: { inst: Inst; app: App; keep: numb
           </Button>
         ) : update && inst.pinned ? (
           <span className="text-xs text-mute">{t("{v} tersedia · dikunci", { v: update.latest })}</span>
+        ) : checking ? (
+          <span className="text-[13px] text-mute">{t("Memeriksa…")}</span>
         ) : (
           <span className="text-[13px] text-success">{t("Versi terbaru")}</span>
         )}

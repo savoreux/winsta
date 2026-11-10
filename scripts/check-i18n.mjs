@@ -48,11 +48,36 @@ for (const f of files) {
   // 2. Teks di data dan tabel label yang diterjemahkan saat ditampilkan.
   for (const x of src.matchAll(/"?\b(?:tagline|description|label|phase)"?:\s*"((?:[^"\\]|\\.)*)"/g)) add(x[1], true);
   for (const x of src.matchAll(/\b(?:title|desc)="([^"]+)"/g)) if (f.endsWith("Settings.tsx")) add(x[1], true);
+  // title={...} / desc={...} di Settings: semua literal di ekspresinya (cabang ternary), kecuali pembanding.
+  if (f.endsWith("Settings.tsx")) {
+    for (const m of src.matchAll(/\b(?:title|desc)=\{/g)) {
+      let depth = 1, i = m.index + m[0].length, inStr = null;
+      for (; i < src.length && depth > 0; i++) {
+        const c = src[i];
+        if (inStr) { if (c === "\\") i++; else if (c === inStr) inStr = null; continue; }
+        if (c === '"' || c === "`") inStr = c;
+        else if (c === "{") depth++;
+        else if (c === "}") depth--;
+      }
+      const expr = src.slice(m.index + m[0].length, i - 1);
+      if (/^\s*t\(/.test(expr)) continue; // sudah ditangani oleh pemindai t()
+      for (const x of expr.matchAll(/(===|!==)?\s*"((?:[^"\\\n]|\\.)*)"/g)) if (!x[1]) add(x[2], true);
+    }
+  }
   for (const x of src.matchAll(/(?:KIND_LABEL|KIND_VERB|ASSET_LABEL|RUNNING_VERB|KIND_TEXT|PLACEHOLDER|PHASES)[^=]*=\s*\{([\s\S]*?)\n\}/g)) {
     for (const y of x[1].matchAll(lit)) add(y[1], true);
   }
   for (const x of src.matchAll(/\[\s*Lu\w+,\s*"([^"]+)"\s*\]/g)) add(x[1], true);
   for (const x of src.matchAll(/\b\w+:\s*\[((?:\s*"[^"]*",?)+)\s*\]/g)) for (const y of x[1].matchAll(lit)) add(y[1], true);
+}
+
+// 3. Baris progres dari Rust (on_line("…")) yang tampil di output Antrian. Teks dengan {} lewat
+//    pola di i18n.ts, jadi hanya literal biasa yang diperiksa di sini.
+const rustDir = new URL("../src-tauri/src/", import.meta.url).pathname;
+for (const f of readdirSync(rustDir).filter((x) => x.endsWith(".rs"))) {
+  const src = readFileSync(join(rustDir, f), "utf8").split("#[cfg(test)]")[0];
+  for (const x of src.matchAll(/on_line\(\s*"([^"]+)"\s*\)/g)) keys.add(x[1]);
+  for (const x of src.matchAll(/on_line\(match[\s\S]*?\}\);/g)) for (const y of x[0].matchAll(/=>\s*"([^"]+)"/g)) keys.add(y[1]);
 }
 
 const en = readFileSync(join(root, "lib/i18n-en.ts"), "utf8");

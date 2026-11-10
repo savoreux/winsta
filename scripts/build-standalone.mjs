@@ -28,7 +28,10 @@ const js = await build({
   jsx: "automatic",
   target: ["chrome110"],
   nodePaths,
-  define: { "process.env.NODE_ENV": '"production"' },
+  define: {
+    "process.env.NODE_ENV": '"production"',
+    __WINSTA_VERSION__: JSON.stringify(JSON.parse(fs.readFileSync(path.join(root, "src-tauri/tauri.conf.json"), "utf8")).version),
+  },
   loader: { ".css": "empty" },
   logLevel: "warning",
 });

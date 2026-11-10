@@ -1,8 +1,40 @@
 import { Switch as HSwitch } from "@headlessui/react";
-import type { ButtonHTMLAttributes, ReactNode } from "react";
+import { useEffect, useState, useSyncExternalStore, type ButtonHTMLAttributes, type ReactNode } from "react";
 import { LuLoaderCircle } from "react-icons/lu";
 import { cx } from "../lib/format";
 import { t } from "../lib/i18n";
+
+const REDUCE = "(prefers-reduced-motion: reduce)";
+function subscribeMotion(cb: () => void) {
+  const mq = window.matchMedia?.(REDUCE);
+  mq?.addEventListener("change", cb);
+  return () => mq?.removeEventListener("change", cb);
+}
+/** true bila Windows diatur "kurangi animasi" (Settings › Accessibility › Visual effects). */
+export function useReducedMotion(): boolean {
+  return useSyncExternalStore(subscribeMotion, () => !!window.matchMedia?.(REDUCE).matches, () => false);
+}
+
+function Elapsed() {
+  const [n, setN] = useState(0);
+  useEffect(() => {
+    const id = setInterval(() => setN((x) => x + 1), 1000);
+    return () => clearInterval(id);
+  }, []);
+  return <span className="text-xs font-medium tabular-nums">{t("{n} dtk", { n })}</span>;
+}
+
+/**
+ * Tanda sedang bekerja. Biasanya ikon berputar; dalam mode kurangi gerakan ikon diam terlihat
+ * macet, jadi diganti hitungan detik yang terus bertambah (berubah, tapi tidak bergerak).
+ */
+export function Spinner({ className, label }: { className?: string; label?: string }) {
+  const reduce = useReducedMotion();
+  const a11y = label ? { role: "img" as const, "aria-label": label } : { "aria-hidden": true as const };
+  return reduce
+    ? <span className={cx("inline-flex shrink-0 items-center", className?.match(/\btext-(?:accent|mute|ink\S*)\b/)?.[0])} {...a11y}><Elapsed /></span>
+    : <LuLoaderCircle className={cx("shrink-0 animate-spin", className)} {...a11y} />;
+}
 
 type Variant = "primary" | "secondary" | "ghost" | "accent" | "danger";
 type Size = "sm" | "md";
@@ -29,7 +61,7 @@ export function Button({
         className,
       )}
     >
-      {loading ? <LuLoaderCircle className="size-4 animate-spin" aria-hidden /> : icon}
+      {loading ? <Spinner className="size-4" /> : icon}
       {children}
     </button>
   );
@@ -54,30 +86,6 @@ export function IconButton({
   );
 }
 
-/** Winsta tidak menampilkan ikon aplikasi (tidak ada ikon asli yang bisa diambil); dibiarkan agar pemanggil lama tetap jalan. */
-export function AppIcon(_: { glyph: string; hue: number; size?: number; className?: string }) {
-  return null;
-}
-
-export function AppGlyph({ glyph, hue, size = 40, className }: { glyph: string; hue: number; size?: number; className?: string }) {
-  return (
-    <span
-      aria-hidden
-      className={cx("app-icon inline-flex shrink-0 items-center justify-center font-semibold text-white", className)}
-      style={{
-        ["--hue" as string]: hue,
-        width: size,
-        height: size,
-        borderRadius: size * 0.26,
-        fontSize: size * 0.36,
-        letterSpacing: "-0.02em",
-      }}
-    >
-      {glyph}
-    </span>
-  );
-}
-
 export function Badge({ tone = "neutral", children, className }: { tone?: "neutral" | "accent" | "success" | "warning" | "error"; children: ReactNode; className?: string }) {
   const tones = {
     neutral: "bg-surface-3 text-ink-2",
@@ -87,7 +95,7 @@ export function Badge({ tone = "neutral", children, className }: { tone?: "neutr
     error: "bg-error-soft text-error",
   };
   return (
-    <span className={cx("inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-semibold tracking-wide whitespace-nowrap uppercase", tones[tone], className)}>
+    <span className={cx("inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-xs font-medium whitespace-nowrap", tones[tone], className)}>
       {children}
     </span>
   );
@@ -151,11 +159,25 @@ export function Segmented<T extends string>({
   );
 }
 
-export function Progress({ value, tone = "accent", className }: { value: number; tone?: "accent" | "error" | "success"; className?: string }) {
+/**
+ * Bar mengisi lewat transform (scaleX), bukan width: browser cukup menggeser lapisan yang sudah
+ * digambar, tanpa menghitung ulang tata letak di setiap persen. `label` dibacakan pembaca layar
+ * (NVDA, Narrator), mis. "Update Firefox".
+ */
+export function Progress({ value, label, tone = "accent", className }: { value: number; label: string; tone?: "accent" | "error" | "success"; className?: string }) {
   const color = tone === "error" ? "bg-error" : tone === "success" ? "bg-success" : "bg-accent";
+  const pct = Math.min(100, Math.max(0, value));
   return (
-    <div className={cx("h-1.5 overflow-hidden rounded-full bg-surface-3", className)} role="progressbar" aria-valuenow={Math.round(value)} aria-valuemin={0} aria-valuemax={100}>
-      <div className={cx("h-full rounded-full transition-[width] duration-150", color)} style={{ width: `${value}%` }} />
+    <div
+      className={cx("h-1.5 overflow-hidden rounded-full bg-surface-3", className)}
+      role="progressbar"
+      aria-label={label}
+      aria-valuenow={Math.round(pct)}
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuetext={`${Math.round(pct)}%`}
+    >
+      <div className={cx("h-full w-full origin-left rounded-full transition-transform duration-150 ease-out", color)} style={{ transform: `scaleX(${pct / 100})` }} />
     </div>
   );
 }

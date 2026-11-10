@@ -1,5 +1,6 @@
 mod cleanup;
 mod github;
+mod selfupdate;
 mod system;
 mod winget;
 
@@ -195,6 +196,32 @@ async fn gh_uninstall(app: AppHandle, task_id: String, args: GhUninstallArgs) ->
     .await
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SelfUpdateArgs {
+    url: String,
+    size: u64,
+    digest: String,
+}
+
+/// Update Winsta sendiri: unduh dan periksa MSI baru, jalankan installer, lalu tutup Winsta.
+#[tauri::command]
+async fn self_update(app: AppHandle, task_id: String, args: SelfUpdateArgs) -> Result<(), String> {
+    let handle = app.clone();
+    blocking(move || {
+        let work = std::env::temp_dir().join("Winsta").join("self-update");
+        let msi = selfupdate::download(&args.url, args.size, &args.digest, &work, &mut emitter(app, task_id))?;
+        selfupdate::launch_installer(&msi)
+    })
+    .await?;
+    // Beri waktu antarmuka menampilkan pesan terakhir, lalu tutup agar installer bisa menimpa file.
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(1200));
+        handle.exit(0);
+    });
+    Ok(())
+}
+
 /// Buka situs di browser bawaan (hanya https).
 #[tauri::command]
 fn open_url(url: String) -> Result<(), String> {
@@ -272,8 +299,24 @@ async fn winget_upgrade(app: AppHandle, task_id: String, id: String) -> Result<(
 }
 
 #[tauri::command]
-async fn winget_uninstall(app: AppHandle, task_id: String, id: String, interactive: Option<bool>) -> Result<(), String> {
-    blocking(move || winget::uninstall(&id, interactive.unwrap_or(false), &mut emitter(app, task_id))).await
+async fn winget_uninstall(
+    app: AppHandle,
+    task_id: String,
+    id: String,
+    interactive: Option<bool>,
+    version: Option<String>,
+    all_versions: Option<bool>,
+) -> Result<(), String> {
+    blocking(move || {
+        let opts = winget::UninstallOpts {
+            id: &id,
+            version: version.as_deref().filter(|v| !v.trim().is_empty()),
+            all_versions: all_versions.unwrap_or(false),
+            interactive: interactive.unwrap_or(false),
+        };
+        winget::uninstall(&opts, &mut emitter(app, task_id))
+    })
+    .await
 }
 
 /// Arsipkan installer versi aktif sebelum update, agar rollback tetap bisa
@@ -368,6 +411,7 @@ pub fn run() {
             gh_uninstall,
             find_leftovers,
             delete_leftovers,
+            self_update,
         ])
         .run(tauri::generate_context!())
         .expect("gagal menjalankan Winsta");

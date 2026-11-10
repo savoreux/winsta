@@ -2,8 +2,8 @@ import { Menu, MenuButton, MenuItem, MenuItems, Popover, PopoverButton, PopoverP
 import { useEffect, useRef, useState } from "react";
 import {
   LuCheck, LuCircleAlert, LuCircleCheck, LuCompass, LuHardDrive, LuHistory, LuInfo, LuListChecks,
-  LuHeart, LuLoaderCircle, LuMinus, LuMonitor, LuMoon, LuPackage, LuRefreshCw, LuSearch, LuSettings, LuSquare,
-  LuSun, LuX,
+  LuHeart, LuMinus, LuMonitor, LuMoon, LuPackage, LuRefreshCw, LuSearch, LuSettings, LuSquare,
+  LuRotateCw, LuSun, LuX,
 } from "react-icons/lu";
 import { CATEGORIES } from "../data/catalog";
 import { cx, dec, timeAgo } from "../lib/format";
@@ -13,10 +13,10 @@ import { system } from "../lib/winget";
 import { resolveTheme, useSystemDark } from "../lib/theme";
 import type { Task, ThemePref, View } from "../lib/types";
 import {
-  KIND_LABEL, cancelTask, clearFinished, dismissToast, getApp, go, retryAction, retryTask, setState, toast,
+  KIND_LABEL, cancelTask, clearFinished, dismissRestart, dismissToast, getApp, go, retryAction, retryTask, setState, toast,
   updateSettings, updatesToRun, useStore,
 } from "../state/store";
-import { Button, Kbd, Progress } from "./ui";
+import { Button, Kbd, Progress, Spinner } from "./ui";
 
 export const SAWERIA_URL = "https://saweria.co/davidhandy";
 
@@ -33,7 +33,7 @@ function SupportButton() {
           system.openUrl(SAWERIA_URL).catch(() => toast({ tone: "error", title: t("Browser tidak bisa dibuka"), body: SAWERIA_URL }));
         }
       }}
-      className="inline-flex h-7 items-center gap-1.5 rounded-md bg-orange-500 px-2.5 text-xs font-semibold text-white shadow-card transition-colors hover:bg-orange-600 focus-visible:outline-orange-500"
+      className="inline-flex h-7 items-center gap-1.5 rounded-md bg-orange-500 px-2.5 text-xs font-semibold text-orange-950 shadow-card transition-colors hover:bg-orange-400 focus-visible:outline-orange-500"
     >
       <LuHeart className="size-3.5 fill-white/90" aria-hidden />
       <span className="hidden sm:inline">Support on Saweria</span>
@@ -148,7 +148,7 @@ function UpdateBadge() {
   const status = useStore((s) => s.check.status);
   const count = useStore((s) => updatesToRun(s).length);
   if (status === "checking") {
-    return <LuLoaderCircle className="size-3.5 animate-spin text-mute" aria-label={t("Memeriksa update")} />;
+    return <Spinner className="size-3.5 text-mute" label={t("Memeriksa update")} />;
   }
   if (status === "idle") return null;
   if (status === "error") {
@@ -173,6 +173,7 @@ export function Sidebar() {
   const scanning = useStore((s) => s.scan.status === "loading");
   const drives = useStore((s) => s.drives);
 
+  const selfNew = useStore((s) => s.self.status === "available");
   return (
     <nav aria-label={t("Navigasi utama")} className="flex w-16 shrink-0 flex-col bg-chrome md:w-[232px]">
       <ul className="space-y-0.5 px-2 pt-2 md:px-3">
@@ -192,10 +193,15 @@ export function Sidebar() {
               >
                 {active && <span className="absolute top-2 bottom-2 left-0 w-[3px] rounded-full bg-accent" aria-hidden />}
                 <Icon className={cx("size-[18px] shrink-0", active && "text-accent")} aria-hidden />
+                {v === "settings" && selfNew && (
+                  <span className="absolute top-1.5 left-[26px] size-2 rounded-full bg-accent ring-2 ring-chrome">
+                    <span className="sr-only">{t("Versi baru Winsta tersedia")}</span>
+                  </span>
+                )}
                 <span className="hidden flex-1 text-left md:block">{t(label)}</span>
                 <span className="hidden md:inline-flex">
                   {v === "updates" ? <UpdateBadge /> : v === "installed" ? (scanning
-                    ? <LuLoaderCircle className="size-3.5 animate-spin text-mute" aria-label={t("Memindai aplikasi terpasang")} />
+                    ? <Spinner className="size-3.5 text-mute" label={t("Memindai aplikasi terpasang")} />
                     : <span className="text-xs text-mute tabular-nums">{installedCount}</span>) : (
                     <span className="opacity-0 transition-opacity group-hover:opacity-100"><Kbd>Ctrl {key}</Kbd></span>
                   )}
@@ -410,7 +416,7 @@ function QueueItem({ t }: { t: Task }) {
         <p className="text-xs text-mute tabular-nums">{versions}</p>
         {t.status === "running" && (
           <div className="mt-2">
-            <Progress value={t.progress} />
+            <Progress value={t.progress} label={`${tt(KIND_LABEL[t.kind])} ${app.name}`} />
             <p className="mt-1 text-xs text-ink-2">{tr(t.phase)}… {Math.round(t.progress)}%</p>
           </div>
         )}
@@ -450,7 +456,7 @@ function QueueItem({ t }: { t: Task }) {
             </button>
             {showLog && (
               <pre className="mt-1.5 max-h-40 overflow-auto rounded-lg bg-bg p-2.5 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-ink-2">
-                {log.slice(-40).join("\n")}
+                {log.slice(-40).map((l) => tr(l)).join("\n")}
               </pre>
             )}
           </div>
@@ -492,6 +498,24 @@ export function Toasts() {
           </div>
         );
       })}
+    </div>
+  );
+}
+
+/** Pemberitahuan tetap: aplikasi yang baru tuntas setelah Windows di-restart. */
+export function RestartBanner() {
+  const names = useStore((s) => s.restart);
+  if (!names.length) return null;
+  return (
+    <div role="status" className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-line-soft bg-warning-soft px-4 py-2.5 md:px-8">
+      <LuRotateCw className="size-4 shrink-0 text-warning" aria-hidden />
+      <p className="min-w-0 flex-1 text-sm text-ink">
+        <span className="font-medium">{t("Restart Windows untuk menuntaskan pemasangan")}</span>
+        <span className="text-ink-2"> · {names.join(", ")}</span>
+      </p>
+      <button type="button" onClick={dismissRestart} className="text-sm font-medium text-ink-2 hover:text-ink">
+        {t("Nanti saja")}
+      </button>
     </div>
   );
 }

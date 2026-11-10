@@ -33,9 +33,16 @@ export function locale(): string {
   return lang === "en" ? "en-US" : "id-ID";
 }
 
+/**
+ * Variabel ditulis {n}; bentuk tunggal/jamak ditulis {n:app|apps} (dipilih dari nilai n).
+ * Bahasa Indonesia tidak butuh bentuk jamak, jadi sintaks ini hanya dipakai di i18n-en.ts.
+ */
 export function t(key: string, vars?: Record<string, string | number>): string {
   let s = lang === "en" ? EN[key] ?? key : key;
-  if (vars) s = s.replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m));
+  if (vars) {
+    s = s.replace(/\{(\w+):([^|}]*)\|([^}]*)\}/g, (m, k, one, many) => (k in vars ? (Number(vars[k]) === 1 ? one : many) : m));
+    s = s.replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m));
+  }
   return s;
 }
 
@@ -62,6 +69,7 @@ const PATTERNS: [RegExp, string][] = [
   [/^GitHub menjawab (\d+)\.$/, "GitHub answered $1."],
   [/^Batas permintaan GitHub habis\. Coba lagi setelah pukul (.+), atau isi token GitHub di Pengaturan\.$/, "GitHub's request limit is used up. Try again after $1, or add a GitHub token in Settings."],
   // Notifikasi dari store.
+  [/^Winsta menemukan 1 aplikasi terpasang$/, "Winsta found 1 installed app"],
   [/^Winsta menemukan (\d+) aplikasi terpasang$/, "Winsta found $1 installed apps"],
   [/^(\d+) di antaranya bisa di-update dan di-rollback lewat Winsta\.$/, "$1 of them can be updated and rolled back with Winsta."],
   [/^Pilihan lokasi diabaikan oleh installer\. (.*)$/s, "The installer ignored the chosen location. $1"],
@@ -89,6 +97,9 @@ export function tr(message: string): string {
   // Pesan bisa berisi beberapa paragraf: kalimat pertama diterjemahkan, output winget dibiarkan.
   const [head, ...rest] = message.split("\n\n");
   let out = EN[head] ?? head;
+  // Rollback yang gagal setelah versi lama terhapus: terjemahkan juga pesan winget di belakangnya.
+  const removed = /^Versi (.+?) sudah dihapus, tapi versi (.+?) gagal dipasang\. (.*)$/s.exec(head);
+  if (removed) out = `Version ${removed[1]} was removed, but version ${removed[2]} couldn't be installed. ${tr(removed[3])}`;
   if (out === head) {
     for (const [re, rep] of PATTERNS) {
       if (re.test(head)) {

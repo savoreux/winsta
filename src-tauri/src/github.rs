@@ -588,6 +588,9 @@ pub fn install(
             let exe_path = if kind == Kind::Msi { "msiexec.exe".to_string() } else { file.to_string_lossy().to_string() };
             let code = run_installer(&exe_path, &args)?;
             explain_exit(kind, code)?;
+            if matches!(code, 3010 | 1641) {
+                on_line(crate::winget::RESTART_LINE);
+            }
             let after = entries();
             let found = pick_new_entry(&before, &after, &req.name);
             InstallResult {

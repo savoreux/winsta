@@ -167,3 +167,19 @@ Karena Winsta sekarang open-source, Winsta bisa mendaftar code signing gratis di
 (<https://signpath.org>) agar peringatan SmartScreen hilang.
 
 Komponen open-source yang dipakai Winsta tercatat di `THIRD-PARTY-NOTICES.md`.
+
+## Notifikasi versi baru di dalam Winsta (mulai 0.1.1)
+
+Mulai 0.1.1, Winsta memeriksa rilis terbaru di `github.com/savoreux/winsta` saat dibuka (paling sering
+tiap 6 jam, mengikuti pengaturan "Cek update saat Winsta dibuka"). Bila ada versi lebih baru, pengguna
+mendapat notifikasi sekali per versi, titik biru di menu Pengaturan, dan tombol **Update ke x.y.z** di
+Pengaturan › Tentang. Tombol itu mengunduh MSI, mencocokkan SHA-256 dengan yang dicatat GitHub, menutup
+Winsta, memasang MSI, lalu membuka Winsta lagi.
+
+Agar ini jalan di setiap rilis:
+- Rilis **bukan** draft dan **bukan** pre-release (pre-release diabaikan, jadi aman untuk uji coba).
+- Rilisnya berisi file `.msi` x64 hasil workflow, misalnya `Winsta_0.1.2_x64_en-US.msi`.
+- Nomor tag lebih tinggi dari versi yang terpasang (`v0.1.2` > `0.1.1`).
+
+Pengguna 0.1.0 belum punya fitur ini; mereka melihat versi baru lewat halaman Update Winsta (jalur winget)
+setelah versi barunya masuk winget-pkgs.

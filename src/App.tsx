@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { Dialogs } from "./components/Dialogs";
-import { Sidebar, TitleBar, Toasts, TopBar } from "./components/Shell";
+import { RestartBanner, Sidebar, TitleBar, Toasts, TopBar } from "./components/Shell";
 import { setLang } from "./lib/i18n";
 import { useApplyTheme } from "./lib/theme";
 import type { View } from "./lib/types";
@@ -55,6 +55,7 @@ export function App() {
         <Sidebar />
         <main className="flex min-w-0 flex-1 flex-col overflow-hidden border-line-soft bg-bg md:rounded-tl-xl md:border-t md:border-l">
           <TopBar />
+          <RestartBanner />
           <div className="min-h-0 flex-1 overflow-y-auto">
             <div key={view} className="mx-auto max-w-[1200px] px-4 py-6 md:px-8 md:py-8">
               <Page />

@@ -24,6 +24,7 @@
   <a href="https://savoreux.github.io/winsta/"><b>🌐 Website</b></a> ·
   <a href="#-quick-start">🚀 Quick start</a> ·
   <a href="#-features">✨ Features</a> ·
+  <a href="#-see-it-in-action">🎬 Demo</a> ·
   <a href="#-privacy--clean-uninstall">🔒 Privacy</a>
 </p>
 
@@ -55,6 +56,37 @@
   <tr>
     <td align="center"><sub>Installed apps, with location and status</sub></td>
     <td align="center"><sub>Roll back to any of the last 5 versions</sub></td>
+  </tr>
+</table>
+
+## 🎬 See It in Action
+
+Short clips recorded on a real PC. Sharper versions play on the [website](https://savoreux.github.io/winsta/#demo).
+
+<table>
+  <tr>
+    <td><img src="assets/clips/search.gif" alt="Typing kytyps5 into the search box and browsing results from winget and GitHub" /></td>
+    <td><img src="assets/clips/install-folder.gif" alt="Installing Audacity 3.7.9 into a folder on drive D:, chosen in the install dialog" /></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Search winget and GitHub at once</sub></td>
+    <td align="center"><sub>Pick the version and the folder</sub></td>
+  </tr>
+  <tr>
+    <td><img src="assets/clips/rollback.gif" alt="Rolling CPUID HWMonitor back from 1.68 to 1.65; the update to 1.68 shows again" /></td>
+    <td><img src="assets/clips/deep-uninstall.gif" alt="Uninstalling balenaEtcher, then deleting the folders it left behind" /></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Roll back, and still see the newer version</sub></td>
+    <td align="center"><sub>Clean uninstall, leftovers included</sub></td>
+  </tr>
+  <tr>
+    <td><img src="assets/clips/default-folder.gif" alt="Changing the default install folder in Settings with the folder picker" /></td>
+    <td></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Set a default install folder on any drive</sub></td>
+    <td></td>
   </tr>
 </table>
 
@@ -141,20 +173,18 @@ with Winsta stay installed.
 2. Installs, updates, rollbacks, and uninstalls run one at a time in the **Queue**, with live progress from winget.
 3. GitHub apps are tracked by Winsta itself, so they get updates and rollbacks too.
 
-## 🔏 Code Signing Policy
+## 🔏 Code Signing
 
-Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org)
-*(application pending — current releases are not yet signed)*.
+Winsta releases are **not code-signed yet**, so Windows SmartScreen may show "Windows protected your PC" the
+first time. Click **More info → Run anyway**. Signing is planned once the project is more widely used.
 
-- **Signed artifacts:** the Winsta installer (`Winsta_<version>_x64_en-US.msi`) and the `winsta.exe` it contains,
-  published on the [Releases](https://github.com/savoreux/winsta/releases) page.
-- **Build:** every release is built from this public repository by
-  [`.github/workflows/release.yml`](.github/workflows/release.yml). Binaries built on personal machines are never signed.
-- **Team roles:** committers, reviewers, and approvers — [savoreux](https://github.com/savoreux).
-- **Approval:** every signing request is approved manually by an approver.
-- **Account security:** all team members use multi-factor authentication on GitHub and SignPath.
+You can still check that your download is genuine:
 
-Each release also ships `SHA256SUMS.txt` so you can verify your download.
+- **Built in public:** every release is built from this repository by
+  [`.github/workflows/release.yml`](.github/workflows/release.yml) on GitHub Actions, never on a personal machine.
+- **Checksums:** each release ships `SHA256SUMS.txt`. In PowerShell, run
+  `Get-FileHash .\Winsta_<version>_x64_en-US.msi` and compare the result with the file.
+- **winget:** installing with winget checks the installer's SHA-256 automatically.
 
 ## 💖 Support This Project
 

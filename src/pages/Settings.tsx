@@ -1,12 +1,13 @@
 import { useState, type ReactNode } from "react";
 import { LuCircleCheck, LuFolderOpen, LuLanguages, LuMonitor, LuMoon, LuShieldCheck, LuSun } from "react-icons/lu";
 import { Button, PageHeader, Segmented, Toggle } from "../components/ui";
-import { expandPath } from "../lib/format";
-import { locale, t, type Lang } from "../lib/i18n";
+import { expandPath, timeAgo } from "../lib/format";
+import { locale, t, tr, type Lang } from "../lib/i18n";
 import { pickFolder } from "../lib/native";
 import { useSystemDark } from "../lib/theme";
+import { WINSTA_VERSION } from "../lib/version";
 import type { ThemePref } from "../lib/types";
-import { installWingetClient, resetDemo, scanInstalled, setGithubToken, toast, updateSettings, useStore } from "../state/store";
+import { checkSelfUpdate, installSelfUpdate, installWingetClient, resetDemo, scanInstalled, setGithubToken, toast, updateSettings, useStore } from "../state/store";
 import { ExternalLink } from "../components/ExternalLink";
 
 export function Settings() {
@@ -166,12 +167,13 @@ export function Settings() {
 
       <Section title="Tentang">
         {demo ? (
-          <Row title={`Winsta 0.1.0 · ${t("mode demo")}`} desc="Berjalan di browser dengan data contoh. Install, update, dan rollback hanya simulasi; winget tidak dijalankan.">
+          <Row title={`Winsta ${WINSTA_VERSION} · ${t("mode demo")}`} desc="Berjalan di browser dengan data contoh. Install, update, dan rollback hanya simulasi; winget tidak dijalankan.">
             <Button variant="ghost" onClick={resetDemo}>{t("Reset data demo")}</Button>
           </Row>
         ) : (
           <>
-            <Row title="Winsta 0.1.0" desc={t("Terhubung ke winget {v}. Daftar aplikasi dibaca saat Winsta dibuka.", { v: wingetVersion ?? t("(memeriksa versi…)") })}>
+            <SelfUpdateRow />
+            <Row title={t("Daftar aplikasi")} desc={t("Terhubung ke winget {v}. Daftar aplikasi dibaca saat Winsta dibuka.", { v: wingetVersion ?? t("(memeriksa versi…)") })}>
               <Button variant="ghost" loading={scanning} disabled={scanning} onClick={() => void scanInstalled()}>{t("Pindai ulang")}</Button>
             </Row>
             <Row
@@ -187,6 +189,53 @@ export function Settings() {
           </>
         )}
       </Section>
+    </div>
+  );
+}
+
+/** Versi Winsta yang dipakai dan versi baru dari rilis GitHub, dengan tombol update satu klik. */
+function SelfUpdateRow() {
+  const u = useStore((st) => st.self);
+  const checking = u.status === "checking";
+  const installing = u.status === "installing";
+
+  if (u.status === "available" || installing) {
+    return (
+      <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 bg-accent-soft/50 p-5">
+        <div className="min-w-0" aria-live="polite">
+          <p className="font-medium text-ink">{t("Winsta {v} tersedia", { v: u.latest ?? "" })}</p>
+          <p className="mt-0.5 text-sm text-ink-2">
+            {installing
+              ? tr(u.progress ?? "Menyiapkan unduhan")
+              : u.error
+                ? tr(u.error)
+                : t("Kamu memakai versi {v}. Installer diunduh dari GitHub, hash-nya dicek, lalu Winsta tertutup sebentar dan terbuka lagi.", { v: WINSTA_VERSION })}
+          </p>
+        </div>
+        <div className="flex shrink-0 items-center gap-4">
+          {u.notesUrl && <ExternalLink href={u.notesUrl} className="text-sm">{t("Catatan rilis")}</ExternalLink>}
+          {u.asset
+            ? <Button variant="primary" loading={installing} disabled={installing} onClick={() => void installSelfUpdate()}>{t("Update ke {v}", { v: u.latest ?? "" })}</Button>
+            : u.notesUrl && <ExternalLink href={u.notesUrl} className="text-sm">{t("Unduh dari GitHub")}</ExternalLink>}
+        </div>
+      </div>
+    );
+  }
+
+  const desc = checking
+    ? t("Memeriksa rilis terbaru di GitHub…")
+    : u.status === "current"
+      ? t("Ini versi terbaru. Diperiksa {when}.", { when: u.checkedAt ? timeAgo(u.checkedAt) : t("baru saja") })
+      : u.status === "error" && u.error
+        ? tr(u.error)
+        : t("Winsta memeriksa versi barunya di GitHub saat dibuka, paling sering tiap 6 jam.");
+  return (
+    <div className="flex items-center justify-between gap-6 p-5">
+      <div className="min-w-0">
+        <p className="font-medium text-ink">Winsta {WINSTA_VERSION}</p>
+        <p className="mt-0.5 text-sm text-mute">{desc}</p>
+      </div>
+      <Button variant="ghost" loading={checking} disabled={checking} onClick={() => void checkSelfUpdate(true)}>{t("Cek versi baru")}</Button>
     </div>
   );
 }

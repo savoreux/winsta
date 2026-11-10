@@ -1,7 +1,7 @@
 import { Listbox, ListboxButton, ListboxOption, ListboxOptions } from "@headlessui/react";
 import { useEffect, useState } from "react";
 import {
-  LuCheck, LuChevronDown, LuCircleAlert, LuCircleCheck, LuDownload, LuFolderOpen, LuInfo, LuLoaderCircle, LuShieldAlert,
+  LuCheck, LuChevronDown, LuCircleAlert, LuCircleCheck, LuDownload, LuFolderOpen, LuInfo, LuShieldAlert,
   LuShieldCheck, LuStar,
 } from "react-icons/lu";
 import { ASSET_LABEL, isPortable, type GhAsset, type GhRelease } from "../lib/github";
@@ -12,7 +12,7 @@ import type { App } from "../lib/types";
 import { closeDialogs, defaultInstallPath, installGithub, loadReleases, useStore } from "../state/store";
 import { Footer, Header, Label, LocationCard } from "./Dialogs";
 import { ExternalLink } from "./ExternalLink";
-import { Button, Kbd } from "./ui";
+import { Button, Kbd, Spinner } from "./ui";
 
 const ARCH_LABEL = { x64: "64-bit", x86: "32-bit", arm64: "ARM64", any: "" } as const;
 
@@ -75,7 +75,7 @@ export function GhInstallBody({ app }: { app: App }) {
       <div className="space-y-5 px-6 py-5">
         {loading ? (
           <p className="flex items-center gap-2 rounded-xl bg-surface-2 p-4 text-sm text-ink-2">
-            <LuLoaderCircle className="size-4 animate-spin text-accent" aria-hidden /> {t("Membaca rilis dari GitHub…")}
+            <Spinner className="size-4 text-accent" /> {t("Membaca rilis dari GitHub…")}
           </p>
         ) : rel?.status === "error" && !usable.length ? (
           <div className="rounded-xl bg-warning-soft p-4 text-sm text-ink">
@@ -97,7 +97,7 @@ export function GhInstallBody({ app }: { app: App }) {
               <ReleaseSelect releases={usable} value={release} onChange={(r) => { setTag(r.tag); setAssetName(undefined); }} />
               {release !== usable[0] && (
                 <p className="mt-2 flex items-center gap-1.5 text-xs text-mute">
-                  <LuInfo className="size-3.5" aria-hidden /> {t("Versi lama akan dikunci agar tidak langsung ikut Update semua.")}
+                  <LuInfo className="size-3.5" aria-hidden /> {t("Versi yang lebih baru tetap muncul di halaman Update.")}
                 </p>
               )}
             </div>
@@ -169,7 +169,7 @@ export function GhInstallBody({ app }: { app: App }) {
               <p className={cx("mt-2.5 flex items-center gap-1.5 text-xs", !drive ? "text-mute" : enough ? "text-success" : "text-error")}>
                 {enough ? <LuCircleCheck className="size-3.5" aria-hidden /> : <LuCircleAlert className="size-3.5" aria-hidden />}
                 {drive
-                  ? <>{t("{drive}: {gb} GB tersisa", { drive: t(drive.label), gb: drive.freeGB.toLocaleString(locale(), { maximumFractionDigits: 1 }) })}{needMB > 0 && t(", butuh ±{size}", { size: formatSize(needMB) })}{!enough && t(" · pilih drive lain")}</>
+                  ? <>{t("{drive}: {gb} GB tersisa", { drive: t(drive.label).replace(/:\s*$/, ""), gb: drive.freeGB.toLocaleString(locale(), { maximumFractionDigits: 1 }) })}{needMB > 0 && t(", butuh ±{size}", { size: formatSize(needMB) })}{!enough && t(" · pilih drive lain")}</>
                   : t("Ruang disk akan diperiksa saat memasang.")}
               </p>
             </div>
@@ -206,7 +206,7 @@ function AssetOption({ asset, best, checked, onSelect }: { asset: GhAsset; best:
         <span className="flex flex-wrap items-center gap-x-2 text-sm font-medium text-ink">
           {t(ASSET_LABEL[asset.kind])}
           {arch && <span className="text-xs font-normal text-mute">{arch}</span>}
-          {best && <span className="rounded bg-surface-3 px-1.5 py-px text-[10px] font-semibold tracking-wide text-ink-2 uppercase">{t("Disarankan")}</span>}
+          {best && <span className="rounded bg-surface-3 px-1.5 py-px text-xs font-medium text-ink-2">{t("Disarankan")}</span>}
         </span>
         <span className="block truncate font-mono text-xs text-mute">{asset.name}</span>
       </span>

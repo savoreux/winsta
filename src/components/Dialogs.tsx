@@ -4,7 +4,7 @@ import {
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   LuArchive, LuCheck, LuChevronDown, LuCircleAlert, LuCircleCheck, LuCloudDownload, LuCopy, LuDownload,
-  LuFile, LuFolder, LuFolderOpen, LuGlobe, LuInfo, LuLoaderCircle, LuRotateCcw, LuTrash2, LuTriangleAlert, LuX,
+  LuFile, LuFolder, LuFolderOpen, LuGlobe, LuInfo, LuRotateCcw, LuTrash2, LuTriangleAlert, LuX,
 } from "react-icons/lu";
 import {
   INSTALLER_LABEL, cx, driveOf, expandPath, folderName, formatCount, formatSize, joinPath, locationSupport, timeAgo,
@@ -19,7 +19,7 @@ import {
 import { AppAction } from "./AppAction";
 import { ExternalLink } from "./ExternalLink";
 import { GhInstallBody } from "./GhInstall";
-import { Badge, Button, Kbd, Segmented } from "./ui";
+import { Badge, Button, Kbd, Segmented, Spinner } from "./ui";
 
 /** Simpan nilai terakhir agar isi dialog tetap terlihat selama animasi tutup. */
 function useSticky<T>(value: T | undefined): T | undefined {
@@ -136,7 +136,7 @@ function InstallBody({ app }: { app: App }) {
           <VersionSelect versions={versions.list} loading={versions.status === "loading"} value={version} onChange={setVersion} />
           {version !== "" && version !== versions.list[0] && (
             <p className="mt-2 flex items-center gap-1.5 text-xs text-mute">
-              <LuInfo className="size-3.5" aria-hidden /> {t("Versi lama akan dikunci agar tidak langsung ikut Update semua.")}
+              <LuInfo className="size-3.5" aria-hidden /> {t("Versi yang lebih baru tetap muncul di halaman Update.")}
             </p>
           )}
         </div>
@@ -195,7 +195,7 @@ function InstallBody({ app }: { app: App }) {
           <p className={cx("mt-2.5 flex items-center gap-1.5 text-xs", !drive ? "text-mute" : enough ? "text-success" : "text-error")}>
             {enough ? <LuCircleCheck className="size-3.5" aria-hidden /> : <LuCircleAlert className="size-3.5" aria-hidden />}
             {drive
-              ? <>{t("{drive}: {gb} GB tersisa", { drive: t(drive.label), gb: drive.freeGB.toLocaleString(locale(), { maximumFractionDigits: 1 }) })}{needMB > 0 && t(", butuh ±{size}", { size: formatSize(needMB) })}{!enough && t(" · pilih drive lain")}</>
+              ? <>{t("{drive}: {gb} GB tersisa", { drive: t(drive.label).replace(/:\s*$/, ""), gb: drive.freeGB.toLocaleString(locale(), { maximumFractionDigits: 1 }) })}{needMB > 0 && t(", butuh ±{size}", { size: formatSize(needMB) })}{!enough && t(" · pilih drive lain")}</>
               : t("Ruang disk akan diperiksa oleh installer.")}
           </p>
         </div>
@@ -289,7 +289,7 @@ function VersionSelect({ versions, loading, value, onChange }: { versions: strin
       <ListboxButton className="flex h-10 w-full items-center justify-between rounded-lg border border-line bg-bg px-3 text-left text-sm text-ink data-open:border-accent">
         <span className="tabular-nums">{label(value)}</span>
         {loading
-          ? <span className="flex items-center gap-1.5 text-xs text-mute"><LuLoaderCircle className="size-3.5 animate-spin" aria-hidden /> {t("memuat versi")}</span>
+          ? <span className="flex items-center gap-1.5 text-xs text-mute"><Spinner className="size-3.5" /> {t("memuat versi")}</span>
           : <LuChevronDown className="size-4 text-mute" aria-hidden />}
       </ListboxButton>
       <ListboxOptions
@@ -332,7 +332,6 @@ function RollbackBody({ app }: { app: App }) {
   useEffect(() => void ensureVersions(app.id), [app.id]);
   const [picked, setTarget] = useState<string | undefined>();
   const target = picked ?? options[0]?.version;
-  const [uninstallFirst, setUninstallFirst] = useState(false);
   const [pin, setPin] = useState(pinDefault);
   if (!inst) return null;
   const chosen = options.find((o) => o.version === target);
@@ -349,7 +348,7 @@ function RollbackBody({ app }: { app: App }) {
       <div className="px-6 py-5">
         {loading && options.length === 0 ? (
           <p className="flex items-center gap-2 rounded-xl bg-surface-2 p-4 text-sm text-ink-2">
-            <LuLoaderCircle className="size-4 animate-spin text-accent" aria-hidden /> {t(fromGh ? "Mengambil daftar rilis dari GitHub…" : "Mengambil daftar versi dari winget…")}
+            <Spinner className="size-4 text-accent" /> {t(fromGh ? "Mengambil daftar rilis dari GitHub…" : "Mengambil daftar versi dari winget…")}
           </p>
         ) : options.length === 0 ? (
           <p className="rounded-xl bg-surface-2 p-4 text-sm text-ink-2">
@@ -409,13 +408,13 @@ function RollbackBody({ app }: { app: App }) {
 
         {options.length > 0 && (
           <div className="mt-5 space-y-3 border-t border-line-soft pt-4">
-            <label className="flex items-start gap-2.5 text-sm text-ink">
-              <input type="checkbox" checked={uninstallFirst} onChange={(e) => setUninstallFirst(e.target.checked)} className="mt-0.5 size-4 accent-[var(--w-accent)]" />
+            <p className="flex items-start gap-2.5 text-sm text-ink-2">
+              <LuInfo className="mt-0.5 size-4 shrink-0 text-accent" aria-hidden />
               <span>
-                {t("Uninstall versi sekarang dulu")}
-                <span className="block text-xs text-mute">{t("Pakai bila installer menolak downgrade (umum pada MSI). Pengaturan aplikasi biasanya tetap tersimpan.")}</span>
+                {t("Winsta menghapus versi {from} dulu, lalu memasang versi {to} di folder yang sama.", { from: inst.version, to: target ?? "…" })}
+                <span className="block text-xs text-mute">{t("Hanya satu versi yang tersisa. Pengaturan aplikasi biasanya tetap tersimpan.")}</span>
               </span>
-            </label>
+            </p>
             <label className="flex items-start gap-2.5 text-sm text-ink">
               <input type="checkbox" checked={pin} onChange={(e) => setPin(e.target.checked)} className="mt-0.5 size-4 accent-[var(--w-accent)]" />
               <span>
@@ -434,7 +433,7 @@ function RollbackBody({ app }: { app: App }) {
           icon={<LuRotateCcw className="size-4" aria-hidden />}
           onClick={() => {
             if (!chosen) return;
-            rollbackApp(app.id, { version: chosen.version, fromArchive: chosen.source === "archive", uninstallFirst, pin });
+            rollbackApp(app.id, { version: chosen.version, fromArchive: chosen.source === "archive", pin });
             closeDialogs();
           }}
         >
@@ -571,7 +570,7 @@ function DetailBody({ app }: { app: App }) {
         )}
         {(versions.list.length > 0 || versions.status === "loading" || versions.status === "error") && <div>
           <p className="mb-2 text-xs font-semibold tracking-wider text-mute uppercase">{t(fromGh ? "Rilis dengan file untuk Windows" : "Versi tersedia di winget")}</p>
-          {versions.status === "loading" && <p className="flex items-center gap-1.5 text-xs text-mute"><LuLoaderCircle className="size-3.5 animate-spin" aria-hidden /> {t("Memuat…")}</p>}
+          {versions.status === "loading" && <p className="flex items-center gap-1.5 text-xs text-mute"><Spinner className="size-3.5" /> {t("Memuat…")}</p>}
           {versions.status === "error" && <p className="text-xs text-mute">{t("Daftar versi tidak bisa diambil.")}</p>}
           <div className="flex flex-wrap gap-1.5">
             {versions.list.slice(0, 20).map((v, i) => (

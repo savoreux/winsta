@@ -1,10 +1,15 @@
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
+import { readFileSync } from "node:fs";
 import { defineConfig } from "vite";
+
+// Satu sumber nomor versi: src-tauri/tauri.conf.json.
+const version = JSON.parse(readFileSync(new URL("./src-tauri/tauri.conf.json", import.meta.url), "utf8")).version;
 
 // Konfigurasi standar Vite untuk Tauri 2.
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  define: { __WINSTA_VERSION__: JSON.stringify(version) },
   clearScreen: false,
   server: {
     port: 5173,

@@ -55,7 +55,8 @@ export class GhError extends Error {
 // ---------------------------------------------------------------------------
 // Klasifikasi file rilis
 // ---------------------------------------------------------------------------
-const OTHER_OS = /(linux|ubuntu|debian|fedora|rhel|appimage|flatpak|snap\b|macos|mac-?os|darwin|osx|apple|universal\.dmg|freebsd|openbsd|android|\bios\b|\.deb$|\.rpm$|\.dmg$|\.pkg$|\.apk$)/;
+// "mac" sebagai kata utuh ("App-Mac-x64.zip", "app_mac.zip"), bukan bagian kata lain ("machine").
+const OTHER_OS = /(linux|ubuntu|debian|fedora|rhel|appimage|flatpak|snap\b|macos|mac-?os|(^|[^a-z])mac([^a-z]|$)|macintosh|darwin|osx|apple|universal\.dmg|freebsd|openbsd|android|\bios\b|\.deb$|\.rpm$|\.dmg$|\.pkg$|\.apk$)/;
 const NOISE = /(source|\bsrc\b|symbols|debug|\bpdbs?\b|\.pdb|sha256|sha512|checksum|\.sig$|\.asc$|\.blockmap$|\.sbom|\.spdx|delta\.nupkg|full\.nupkg)/;
 const WIN_HINT = /(win|windows|setup|install|portable|msvc|mingw)/;
 
@@ -93,10 +94,30 @@ export function isPortable(kind: AssetKind) {
   return kind === "zip" || kind === "exe";
 }
 
-/** "v1.2.3" → "1.2.3", "Flow.Launcher-v2.0.1" → "2.0.1", "release-2024.10" → "2024.10". */
-export function versionFromTag(tag: string): string {
-  const m = tag.match(/\d+(?:[._]\d+)+(?:[-+.]?[0-9A-Za-z]+)*/) ?? tag.match(/\d+/);
-  return m ? m[0].replace(/_/g, ".") : tag.replace(/^v/i, "");
+/**
+ * "v1.2.3" → "1.2.3", "Flow.Launcher-v2.0.1" → "2.0.1", "release-2024.10" → "2024.10".
+ *
+ * Nama repo dibuang dulu, supaya angka di dalam namanya tidak dianggap versi ("KytyPS5-…" bukan
+ * versi 5). Tag berbentuk tanggal ("KytyPS5-2026-11-07-589bd14") jadi "2026.11.07.1432": tanggal
+ * dari tag, jam dari waktu rilis, agar beberapa rilis di hari yang sama tetap unik dan urut.
+ */
+export function versionFromTag(tag: string, repo?: string, publishedAt?: string): string {
+  let t = tag;
+  if (repo) {
+    const i = t.toLowerCase().indexOf(repo.toLowerCase());
+    if (i >= 0) t = (t.slice(0, i) + t.slice(i + repo.length)).replace(/^[^0-9A-Za-z]+/, "");
+  }
+  const dotted = t.match(/\d+(?:[._]\d+)+(?:[-+.]?[0-9A-Za-z]+)*/);
+  const date = t.match(/(20\d{2})[-_]?(0[1-9]|1[0-2])[-_]?(0[1-9]|[12]\d|3[01])(?!\d)/);
+  // Hanya tag tanpa versi bertitik: versi kalender seperti "2024.10.22" (yt-dlp) tetap apa adanya.
+  if (date && !dotted) {
+    const at = publishedAt ? new Date(publishedAt) : null;
+    const hhmm = at && !isNaN(at.getTime()) ? `.${String(at.getUTCHours()).padStart(2, "0")}${String(at.getUTCMinutes()).padStart(2, "0")}` : "";
+    return `${date[1]}.${date[2]}.${date[3]}${hhmm}`;
+  }
+  if (dotted) return dotted[0].replace(/_/g, ".");
+  const n = t.match(/\d+/);
+  return n ? n[0] : tag.replace(/^v/i, "");
 }
 
 export function parseRepoRef(q: string): { owner: string; repo: string } | null {
@@ -197,7 +218,7 @@ function mapRepo(r: RawRepo): GhRepo {
   };
 }
 
-export function mapRelease(r: RawRelease): GhRelease {
+export function mapRelease(r: RawRelease, repo?: string): GhRelease {
   const assets = r.assets
     .map((a): GhAsset | null => {
       const c = classifyAsset(a.name);
@@ -207,7 +228,7 @@ export function mapRelease(r: RawRelease): GhRelease {
     .sort((a, b) => b.score - a.score);
   return {
     tag: r.tag_name,
-    version: versionFromTag(r.tag_name),
+    version: versionFromTag(r.tag_name, repo, r.published_at),
     name: r.name || r.tag_name,
     publishedAt: r.published_at,
     prerelease: r.prerelease,
@@ -222,33 +243,53 @@ function squash(s: string) {
 }
 
 /**
- * Urutkan hasil agar repo yang namanya cocok dengan kata kunci selalu di atas, walau bintangnya sedikit.
- * Urutan bawaan GitHub ("best match") dipakai sebagai pemecah seri berikutnya, lalu bintang.
+ * Urutkan hasil pencarian: relevansi nama dulu, lalu popularitas.
+ * - Nama yang diawali kata kunci dianggap sama relevannya dengan nama yang persis sama, jadi
+ *   "kyty" juga menemukan "KytyPS5". Nama persis hanya mendapat sedikit bonus.
+ * - Di dalam tingkat yang sama, bintang menentukan (skala log), agar ratusan salinan bernama sama
+ *   dengan 0 bintang tidak menggeser proyek aslinya yang populer.
  */
 export function rankRepos(q: string, repos: GhRepo[]): GhRepo[] {
   const key = squash(q);
   const words = q.toLowerCase().split(/[\s/_.-]+/).filter((w) => w.length > 1);
-  const score = (r: GhRepo) => {
+  const tier = (r: GhRepo) => {
     const name = squash(r.name);
-    if (name === key || squash(r.fullName) === key) return 4;
-    if (name.startsWith(key) || key.startsWith(name)) return 3;
-    if (words.length && words.every((w) => r.name.toLowerCase().includes(w))) return 2;
+    if (squash(r.fullName) === key) return 5; // alamat owner/repo yang ditempel
+    if (name === key || name.startsWith(key)) return 4;
+    if (key.length >= 3 && name.includes(key)) return 3;
+    if (words.length && words.every((w) => r.name.toLowerCase().includes(w))) return 3;
     if (words.length && words.every((w) => `${r.name} ${r.description}`.toLowerCase().includes(w))) return 1;
     return 0;
   };
+  const score = (r: GhRepo) => tier(r) * 10 + (squash(r.name) === key ? 1.5 : 0) + Math.log10(r.stars + 1);
+  const seen = new Set<string>();
   return repos
+    .filter((r) => {
+      const k = r.fullName.toLowerCase();
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    })
     .map((r, i) => ({ r, i, s: score(r) }))
     .sort((a, b) => b.s - a.s || a.i - b.i)
     .map((x) => x.r);
 }
 
 export async function searchRepos(q: string): Promise<GhRepo[]> {
-  // Tanpa sort=stars: urutan "best match" GitHub mengutamakan nama yang cocok, bukan hanya repo populer.
-  const query = encodeURIComponent(`${q} in:name,description archived:false`);
-  const repos = await ghFetch(`/search/repositories?q=${query}&per_page=30`, (j) =>
-    ((j as { items: RawRepo[] }).items ?? []).map(mapRepo),
-  );
-  return rankRepos(q, repos).slice(0, 12);
+  const get = (query: string, extra = "") =>
+    ghFetch(`/search/repositories?q=${encodeURIComponent(query)}&per_page=30${extra}`, (j) =>
+      ((j as { items: RawRepo[] }).items ?? []).map(mapRepo),
+    );
+  // 1) "best match" GitHub di nama dan deskripsi.
+  // 2) Nama saja, terpopuler dulu: memastikan repo terkenal yang namanya diawali kata kunci
+  //    (mis. "KytyPS5" untuk "kyty") ikut terambil walau "best match" penuh dengan nama persis.
+  //    Hanya untuk satu kata, agar kuota pencarian GitHub (10 per menit tanpa token) tetap hemat.
+  const oneWord = !/\s/.test(q.trim());
+  const [best, popular] = await Promise.all([
+    get(`${q} in:name,description archived:false`),
+    oneWord ? get(`${q} in:name archived:false`, "&sort=stars&order=desc").catch(() => [] as GhRepo[]) : Promise.resolve([] as GhRepo[]),
+  ]);
+  return rankRepos(q, [...best, ...popular]).slice(0, 12);
 }
 
 export async function getRepo(owner: string, repo: string): Promise<GhRepo> {
@@ -258,7 +299,7 @@ export async function getRepo(owner: string, repo: string): Promise<GhRepo> {
 /** Rilis stabil yang punya file untuk Windows, terbaru dulu. */
 export async function getReleases(owner: string, repo: string): Promise<GhRelease[]> {
   const all = await ghFetch(`/repos/${owner}/${repo}/releases?per_page=30`, (j) =>
-    (j as RawRelease[]).filter((r) => !r.draft).map(mapRelease),
+    (j as RawRelease[]).filter((r) => !r.draft).map((r) => mapRelease(r, repo)),
   );
   return all
     .filter((r) => !r.prerelease)
