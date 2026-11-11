@@ -23,11 +23,10 @@ const ORDER: View[] = ["discover", "installed", "updates", "history", "settings"
 export function App() {
   const view = useStore((s) => s.view);
   const theme = useStore((s) => s.settings.theme);
-  const mica = useStore((s) => s.settings.mica);
   const lang = useStore((s) => s.settings.lang);
   // Diset sebelum anak-anaknya dirender agar semua t() memakai bahasa yang baru.
   setLang(lang);
-  useApplyTheme(theme, mica);
+  useApplyTheme(theme);
 
   // Saat dibuka: pindai aplikasi terpasang, lalu cek update sekali. Tidak ada timer latar belakang.
   useEffect(() => {

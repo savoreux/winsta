@@ -180,7 +180,6 @@ export interface Settings {
   showUnmanaged: boolean;
   /** Token GitHub opsional: menaikkan batas dari 60 ke 5.000 permintaan per jam. */
   githubToken: string;
-  mica: boolean;
   defaultRoot: string;
   createShortcut: boolean;
   checkOnLaunch: boolean;

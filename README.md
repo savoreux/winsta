@@ -45,7 +45,7 @@
 | 🧹 | **Clean uninstall** | After the uninstaller finishes, Winsta checks the app is really gone, then offers to delete leftover folders, AppData, and shortcuts. |
 | 🔍 | **One search box** | Searches winget and GitHub on Discover, and filters the list on Installed, Updates, and History. |
 | 🛡️ | **Hash always checked** | winget verifies every installer against its manifest; GitHub downloads are checked against the hash GitHub records. |
-| 🌗 | **Light, dark, or follow Windows** | Mica effect on Windows 11, theme switches instantly when Windows does. |
+| 🌗 | **Light, dark, or follow Windows** | The theme switches instantly when Windows does. |
 | 🌐 | **Indonesian & English** | Pick the language in Settings → Appearance. |
 
 <table>

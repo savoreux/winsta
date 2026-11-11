@@ -36,7 +36,7 @@ export function resolveTheme(pref: ThemePref, systemDark: boolean): "light" | "d
 }
 
 /** Terapkan tema ke <html> dan ke jendela native. */
-export function useApplyTheme(pref: ThemePref, mica: boolean) {
+export function useApplyTheme(pref: ThemePref) {
   const systemDark = useSystemDark();
   const resolved = resolveTheme(pref, systemDark);
   useEffect(() => {
@@ -52,10 +52,5 @@ export function useApplyTheme(pref: ThemePref, mica: boolean) {
   useEffect(() => {
     setNativeTheme(pref);
   }, [pref]);
-  useEffect(() => {
-    // Mica hanya aktif di dalam Tauri (jendela transparan); di browser tetap warna solid.
-    const native = !!(globalThis as { __TAURI__?: unknown }).__TAURI__;
-    document.documentElement.classList.toggle("mica", native && mica);
-  }, [mica]);
   return resolved;
 }

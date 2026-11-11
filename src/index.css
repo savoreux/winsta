@@ -1,5 +1,13 @@
 @import "tailwindcss";
 
+/* Font dibundel (SIL OFL 1.1, lihat src/fonts/OFL.txt): tanpa permintaan ke Google Fonts. */
+@font-face { font-family: Inter; font-style: normal; font-weight: 400; font-display: swap; src: url("./fonts/Inter-Regular.woff") format("woff"); }
+@font-face { font-family: Inter; font-style: normal; font-weight: 500; font-display: swap; src: url("./fonts/Inter-Medium.woff") format("woff"); }
+@font-face { font-family: Inter; font-style: normal; font-weight: 600; font-display: swap; src: url("./fonts/Inter-SemiBold.woff") format("woff"); }
+@font-face { font-family: Inter; font-style: normal; font-weight: 700; font-display: swap; src: url("./fonts/Inter-Bold.woff") format("woff"); }
+@font-face { font-family: "DM Mono"; font-style: normal; font-weight: 400; font-display: swap; src: url("./fonts/DMMono-Regular.woff") format("woff"); }
+@font-face { font-family: "DM Mono"; font-style: normal; font-weight: 500; font-display: swap; src: url("./fonts/DMMono-Medium.woff") format("woff"); }
+
 /* Mode gelap dikendalikan class `.dark` di <html> (bukan langsung media query),
    supaya pengguna bisa memilih Terang / Gelap / Ikuti Windows. */
 @custom-variant dark (&:where(.dark, .dark *));
@@ -27,9 +35,9 @@
   --color-error: var(--w-error);
   --color-error-soft: var(--w-error-soft);
 
-  --font-sans: "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", Geist, ui-sans-serif, system-ui, sans-serif;
-  --font-display: "Segoe UI Variable Display", "Segoe UI Variable", "Segoe UI", Geist, ui-sans-serif, system-ui, sans-serif;
-  --font-mono: "Cascadia Mono", "Cascadia Code", Consolas, "Geist Mono", ui-monospace, monospace;
+  --font-sans: Inter, "Segoe UI", ui-sans-serif, system-ui, sans-serif;
+  --font-display: Inter, "Segoe UI", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "DM Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
 
   --shadow-pop: 0 1px 2px var(--w-shadow), 0 12px 32px -8px var(--w-shadow);
   --shadow-card: 0 1px 2px var(--w-shadow);
@@ -84,14 +92,6 @@
   --w-error: oklch(71% .16 22);
   --w-error-soft: oklch(71% .16 22 / .14);
   --w-shadow: oklch(5% .02 250 / .55);
-}
-
-/* Windows 11: jendela transparan + efek Mica di title bar dan sidebar. */
-.mica {
-  --w-chrome: transparent;
-}
-.mica body {
-  background: transparent;
 }
 
 @layer base {

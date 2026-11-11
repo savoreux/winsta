@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.1.2
+
+### Added
+- **81 apps on Discover, up from 26.** Every category now has 7 to 15 apps, including Chrome, Steam, Discord,
+  Spotify, Bitwarden, Docker Desktop, Obsidian, and WinRAR. Each package ID was checked against the winget repository.
+
+### Changed
+- **Mica effect removed.** The see-through window it needed made dragging Winsta laggy, especially on lower-end
+  PCs. The title bar and sidebar now use a solid colour that follows the light or dark theme.
+- **New fonts: Inter and DM Mono.** Inter is used for all text and DM Mono for versions, IDs, and hashes. Both are
+  built into Winsta, so they look the same on every PC and Winsta no longer contacts Google Fonts. The website
+  uses the same fonts, served from the site itself.
+- README screenshots updated to the current look.
+
 ## 0.1.1
 
 ### Fixed

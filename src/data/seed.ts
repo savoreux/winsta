@@ -68,7 +68,6 @@ export const DEFAULT_SETTINGS: Settings = {
   lang: systemLang(),
   showUnmanaged: false,
   githubToken: "",
-  mica: true,
   defaultRoot: "%LOCALAPPDATA%\\Winsta\\apps",
   createShortcut: true,
   checkOnLaunch: true,

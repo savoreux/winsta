@@ -64,7 +64,9 @@ const walk = (d) => {
   }
 };
 walk(path.join(root, "src"));
-const css = compiler.build([...candidates]);
+// Font lokal disisipkan sebagai data URI agar dist/index.html tetap satu file dan bisa jalan offline.
+const css = compiler.build([...candidates]).replace(/url\(["']?\.\/fonts\/([\w-]+\.woff)["']?\)/g, (_, f) =>
+  `url(data:font/woff;base64,${fs.readFileSync(path.join(root, "src/fonts", f)).toString("base64")})`);
 
 // 3) HTML
 let html = fs.readFileSync(path.join(root, "index.html"), "utf8");

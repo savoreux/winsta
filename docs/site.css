@@ -1,5 +1,5 @@
 /* Hallmark · shape: Stat-Led (swapped: the live figures open the first section, not the hero) · genre: modern-minimal · theme: brand · redesign: full · job: try · draw: ad001c · modes: light+dark
- * paper: oklch(98.6% 0.004 250) · accent: oklch(52% 0.15 245) · display: Geist · body: Geist · hero: Settled · nav: floating pill · footer: letter close · signature: the install dialog with D:\Apps chosen as the folder, set large in the hero
+ * paper: oklch(98.6% 0.004 250) · accent: oklch(52% 0.15 245) · display: Inter · body: Inter · mono: DM Mono · hero: Settled · nav: floating pill · footer: letter close · signature: the install dialog with D:\Apps chosen as the folder, set large in the hero
  * axes: light/grotesk-sans/chromatic-blue · posture: Committed (the brand blue carries the primary action, the stat figures and one tinted band) · contrast: pass · fold: pass · imagery: screenshots 6 (the Winsta demo build, captured with Playwright) · v2.0.0 */
 /* Hallmark · pre-emit critique: P4 H4 E4 S4 R4 V4 · weakest: P, a download page has little to argue; the hero shows the one thing winget alone cannot do (picking D:\Apps) instead of a generic dashboard */
 /* Hallmark · dropped #pill-text · 58 names it (a third text block above the hero's actions); the version now sits under the download button */
@@ -78,8 +78,8 @@
   display: grid; grid-template-columns: minmax(0, 6fr) minmax(0, 6fr); gap: var(--space-2xl); align-items: center;
   min-height: min(calc(100dvh - 112px), 800px);
 }
-.hero h1 { max-width: 16ch; font-size: var(--text-display-s); }
-.hero .lead { margin-top: var(--space-lg); color: var(--color-ink-2); max-width: 34ch; }
+.hero h1 { max-width: 13ch; font-size: var(--text-display-s); }
+.hero .lead { margin-top: var(--space-lg); color: var(--color-ink-2); max-width: 38ch; }
 .hero__actions { display: flex; flex-wrap: wrap; gap: var(--space-sm); margin-top: var(--space-xl); }
 .hero__meta { margin-top: var(--space-md); font-size: var(--text-sm); color: var(--color-muted); font-variant-numeric: tabular-nums; }
 .hero__note { margin-top: var(--space-2xs); font-size: var(--text-sm); color: var(--color-muted); }

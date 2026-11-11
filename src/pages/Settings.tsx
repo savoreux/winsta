@@ -52,9 +52,6 @@ export function Settings() {
             ]}
           />
         </Row>
-        <Row title="Efek Mica" desc="Latar title bar dan sidebar mengikuti wallpaper di Windows 11. Windows 10 memakai warna solid.">
-          <Toggle label={t("Efek Mica")} checked={s.mica} onChange={(mica) => updateSettings({ mica })} />
-        </Row>
         <Row title="Tampilkan aplikasi lain terpasang" desc="Aplikasi yang dipasang di luar winget. Disembunyikan agar halaman Terpasang fokus pada aplikasi yang bisa dikelola Winsta.">
           <Toggle label={t("Tampilkan aplikasi lain terpasang")} checked={s.showUnmanaged} onChange={(showUnmanaged) => updateSettings({ showUnmanaged })} />
         </Row>
