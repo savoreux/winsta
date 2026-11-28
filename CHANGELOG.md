@@ -1,5 +1,37 @@
 # Changelog
 
+## 0.2.0
+
+### Added
+- **Disk space page.** See how big every app is and which drive it's on, largest first, with a card per drive.
+  Sizes are counted from each app's folder (read only; links and junctions aren't followed). When drive `C:` runs
+  low, Winsta shows how many apps can be moved and how much space that frees. Click a drive in the sidebar to
+  jump straight to its apps.
+- **Move an app to another drive.** From the Disk space page or the ⋯ menu on Installed. Winsta first checks that
+  the same version can still be downloaded, removes the app with its own uninstaller, installs the same version in
+  the new folder, and then offers to delete the old folder if anything is left. If the version is no longer
+  available, you can move and update in one step. Winsta, winget, system runtimes, and MSIX packages are never moved.
+- **Ready-made bundles on Discover:** New PC, Students, Gaming, Developers, Content creators, and Privacy & security.
+  Untick what you don't need, pick the default folder or any drive, and the apps are queued one by one.
+- **Your own bundles.** Make a bundle from catalog apps, apps installed on your PC ("Add everything installed" picks
+  them all at once), or any app you search for in winget or on GitHub, name it, and install it again later in one go.
+  Searching ignores spaces, so "film craft" finds FilmCraft. GitHub apps get their latest release with a Windows file.
+  Bundles can be edited or deleted.
+- Disk space can be sorted by size, by what can be moved, or by name (A–Z). The choice is remembered.
+
+### Fixed
+- **GitHub apps uninstalled outside Winsta stayed in the list.** When Winsta scans, it now checks that each GitHub
+  app is still registered in Windows (MSI, Inno Setup, NSIS) or that its folder still exists (portable apps), and
+  removes the ones that are gone.
+- Apps whose version Windows reports as "Unknown" no longer show "vUnknown".
+- Several apps recorded in the same folder (for example Adobe apps in one folder) are marked "Shared folder", and the
+  folder is counted once in the drive total.
+- Visual Studio can't be moved from Winsta; it has to be moved with the Visual Studio Installer.
+
+### Changed
+- Keyboard shortcuts: <kbd>Ctrl</kbd>+<kbd>4</kbd> now opens Disk space; History and Settings moved to
+  <kbd>Ctrl</kbd>+<kbd>5</kbd> and <kbd>Ctrl</kbd>+<kbd>6</kbd>.
+
 ## 0.1.2
 
 ### Added

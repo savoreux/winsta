@@ -1,6 +1,6 @@
 [package]
 name = "winsta"
-version = "0.1.2"
+version = "0.2.0"
 license = "GPL-3.0-only"
 authors = ["Savoreux"]
 description = "Winsta — pengelola aplikasi Windows di atas winget"

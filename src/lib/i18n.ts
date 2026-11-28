@@ -74,6 +74,8 @@ const PATTERNS: [RegExp, string][] = [
   [/^(\d+) di antaranya bisa di-update dan di-rollback lewat Winsta\.$/, "$1 of them can be updated and rolled back with Winsta."],
   [/^Pilihan lokasi diabaikan oleh installer\. (.*)$/s, "The installer ignored the chosen location. $1"],
   [/^(Install|Update|Rollback|Uninstall) (.+) gagal$/s, "$1 $2 failed"],
+  [/^Pindah (.+) gagal$/s, "Moving $1 failed"],
+  [/^(.+) dipindahkan ke (.+)$/s, "$1 moved to $2"],
   [/^(.+) diperbarui (.+) → (.+)$/s, "$1 updated $2 → $3"],
   [/^(.+) dikembalikan ke (.+) \(dari (.+)\) · versi dikunci$/s, "$1 rolled back to $2 (from $3) · version pinned"],
   [/^(.+) dikembalikan ke (.+) \(dari (.+)\)$/s, "$1 rolled back to $2 (from $3)"],

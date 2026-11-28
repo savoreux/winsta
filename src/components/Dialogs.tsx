@@ -4,8 +4,9 @@ import {
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   LuArchive, LuCheck, LuChevronDown, LuCircleAlert, LuCircleCheck, LuCloudDownload, LuCopy, LuDownload,
-  LuFile, LuFolder, LuFolderOpen, LuGlobe, LuInfo, LuRotateCcw, LuTrash2, LuTriangleAlert, LuX,
+  LuFile, LuFolder, LuFolderInput, LuFolderOpen, LuPencil, LuGlobe, LuInfo, LuRotateCcw, LuTrash2, LuTriangleAlert, LuX,
 } from "react-icons/lu";
+import type { Bundle } from "../data/bundles";
 import {
   INSTALLER_LABEL, cx, driveOf, expandPath, folderName, formatCount, formatSize, joinPath, locationSupport, timeAgo,
 } from "../lib/format";
@@ -13,8 +14,9 @@ import { locale, t, tr } from "../lib/i18n";
 import { pickFolder } from "../lib/native";
 import type { App, ScopeChoice } from "../lib/types";
 import {
-  canRollback, closeDialogs, defaultInstallPath, deleteLeftovers, ensureVersions, getApp, installApp, openDialog, rollbackApp,
-  rollbackOptions, toast, uninstallApp, useStore, versionsOf,
+  bundleById, bundleCandidates, canRollback, compactName, getState, searchForBundle, closeDialogs, defaultInstallPath, deleteCustomBundle, deleteLeftovers, ensureVersions, getApp,
+  insidePath, installApp, moveApp, moveBlocker, saveCustomBundle,
+  openDialog, rollbackApp, rollbackOptions, setState, sizeKey, toast, uninstallApp, useStore, versionsOf,
 } from "../state/store";
 import { AppAction } from "./AppAction";
 import { ExternalLink } from "./ExternalLink";
@@ -34,6 +36,12 @@ export function Dialogs() {
   const rollback = useSticky(d.rollback);
   const uninstall = useSticky(d.uninstall);
   const detail = useSticky(d.detail);
+  const move = useSticky(d.move);
+  const bundle = useSticky(d.bundle);
+  // Selektor useStore hanya dihitung ulang saat state berubah, jadi jangan bergantung pada `bundle` di dalamnya.
+  useStore((s) => s.customBundles);
+  const bundleData = bundleById(getState(), bundle);
+  const bundleEdit = useSticky(d.bundleEdit);
   const cleanupId = useStore((s) => s.cleanup?.appId);
   return (
     <>
@@ -45,6 +53,9 @@ export function Dialogs() {
       <Modal open={!!d.rollback}>{rollback && <RollbackBody key={rollback} app={getApp(rollback)!} />}</Modal>
       <Modal open={!!d.uninstall}>{uninstall && <UninstallBody key={uninstall} app={getApp(uninstall)!} />}</Modal>
       <Modal open={!!d.detail} wide>{detail && <DetailBody key={detail} app={getApp(detail)!} />}</Modal>
+      <Modal open={!!d.move} wide>{move && getApp(move) && <MoveBody key={move} app={getApp(move)!} />}</Modal>
+      <Modal open={!!d.bundle} wide>{bundleData && <BundleBody key={bundleData.id} bundle={bundleData} />}</Modal>
+      <Modal open={!!d.bundleEdit} wide>{bundleEdit && <BundleEditBody key={bundleEdit} id={bundleEdit} />}</Modal>
       <Modal open={!!d.leftovers}><LeftoversBody key={cleanupId} /></Modal>
     </>
   );
@@ -596,6 +607,488 @@ const KIND_TEXT: Record<string, string> = {
   shortcut: "Shortcut",
 };
 
+// ---------------------------------------------------------------------------
+// Pindahkan ke folder atau drive lain
+// ---------------------------------------------------------------------------
+function MoveBody({ app }: { app: App }) {
+  const inst = useStore((s) => s.installed[app.id]);
+  const drives = useStore((s) => s.drives);
+  const size = useStore((s) => (inst?.path ? s.sizes[sizeKey(inst.path)] : undefined));
+  const blocker = useStore((s) => moveBlocker(s, app.id));
+  const versions = useStore((s) => versionsOf(s, app.id));
+  useEffect(() => void ensureVersions(app.id), [app.id]);
+
+  const fromDrive = driveOf(inst?.path || "C:");
+  // Tujuan awal: drive lain dengan ruang kosong terbanyak.
+  const firstDrive = drives.filter((d) => d.id !== fromDrive).sort((a, b) => b.freeGB - a.freeGB)[0]?.id ?? fromDrive;
+  const [root, setRoot] = useState(`${firstDrive}:\\Apps`);
+  const [useLatest, setUseLatest] = useState(false);
+  if (!inst) return null;
+
+  const path = joinPath(root.trim() || `${firstDrive}:\\Apps`, folderName(app.name));
+  const toDrive = driveOf(path);
+  const drive = drives.find((d) => d.id === toDrive);
+  const bytes = size?.bytes ?? (inst.estKB ? inst.estKB * 1024 : 0);
+  const needMB = bytes > 0 ? Math.round((bytes / 1024 / 1024) * 1.2) : 0;
+  const enough = !drive || toDrive === fromDrive || drive.freeGB * 1024 > Math.max(needMB, 50);
+  const absolute = /^[A-Za-z]:\\./.test(expandPath(path));
+  const overlap = insidePath(path, inst.path) || insidePath(inst.path, path);
+
+  const loading = versions.status === "loading" || versions.status === "idle";
+  const sameAvailable = versions.list.includes(inst.version);
+  const latest = versions.list[0];
+  const target = sameAvailable ? inst.version : useLatest && latest ? latest : "";
+  const canMove = !blocker && absolute && !overlap && enough && !!target && !loading;
+
+  const submit = () => {
+    if (!canMove) return;
+    moveApp(app.id, { path, version: target });
+    closeDialogs();
+  };
+
+  return (
+    <>
+      <Header
+        app={app}
+        title={t("Pindahkan {name}", { name: app.name })}
+        sub={[`v${inst.version}`, bytes > 0 && formatSize(bytes / 1024 / 1024), app.source === "github" ? "GitHub" : t("{type} via winget", { type: INSTALLER_LABEL[app.installer] })].filter(Boolean).join(" · ")}
+      />
+      <div className="space-y-5 px-6 py-5">
+        <div>
+          <Label>{t("Lokasi sekarang")}</Label>
+          <p className="truncate rounded-lg bg-surface-2 px-3 py-2 font-mono text-xs text-ink-2" title={expandPath(inst.path)}>{inst.path}</p>
+        </div>
+
+        <div>
+          <Label>{t("Pindahkan ke")}</Label>
+          {drives.length > 1 && (
+            <div className="mb-2.5 flex flex-wrap gap-2" role="radiogroup" aria-label={t("Drive tujuan")}>
+              {drives.map((d) => (
+                <button
+                  key={d.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={toDrive === d.id}
+                  onClick={() => setRoot(`${d.id}:\\Apps`)}
+                  className={cx(
+                    "flex h-9 items-center gap-2 rounded-lg border px-3 text-[13px] transition-colors",
+                    toDrive === d.id ? "border-accent bg-accent-soft text-ink" : "border-line text-ink-2 hover:bg-surface-2",
+                  )}
+                >
+                  <span className="font-medium">{d.id}:</span>
+                  <span className="text-xs text-mute tabular-nums">{t("{gb} GB kosong", { gb: d.freeGB.toLocaleString(locale(), { maximumFractionDigits: d.freeGB < 10 ? 1 : 0 }) })}</span>
+                </button>
+              ))}
+            </div>
+          )}
+          <div className="flex gap-2">
+            <input
+              value={root}
+              onChange={(e) => setRoot(e.target.value)}
+              aria-label={t("Folder tujuan")}
+              spellCheck={false}
+              className="h-9 min-w-0 flex-1 rounded-lg border border-line bg-bg px-3 font-mono text-[13px] text-ink outline-none focus:border-accent"
+            />
+            <Button
+              icon={<LuFolderOpen className="size-4" aria-hidden />}
+              onClick={async () => {
+                const p = await pickFolder(root);
+                if (p) setRoot(p);
+              }}
+            >
+              {t("Pilih…")}
+            </Button>
+          </div>
+          <p className="mt-2 truncate font-mono text-xs text-ink-2">{t("Dipasang ke:")} {path}</p>
+          {overlap ? (
+            <p className="mt-2 flex items-center gap-1.5 text-xs text-error">
+              <LuCircleAlert className="size-3.5" aria-hidden /> {t("Folder tujuan tidak boleh sama dengan folder sekarang atau berada di dalamnya.")}
+            </p>
+          ) : !absolute ? (
+            <p className="mt-2 flex items-center gap-1.5 text-xs text-error">
+              <LuCircleAlert className="size-3.5" aria-hidden /> {t("Tulis folder lengkap yang diawali huruf drive.")}
+            </p>
+          ) : (
+            <p className={cx("mt-2 flex items-center gap-1.5 text-xs", !drive ? "text-mute" : enough ? "text-success" : "text-error")}>
+              {enough ? <LuCircleCheck className="size-3.5" aria-hidden /> : <LuCircleAlert className="size-3.5" aria-hidden />}
+              {drive
+                ? <>{t("{drive}: {gb} GB tersisa", { drive: t(drive.label).replace(/:\s*$/, ""), gb: drive.freeGB.toLocaleString(locale(), { maximumFractionDigits: 1 }) })}{needMB > 0 && t(", butuh ±{size}", { size: formatSize(needMB) })}{!enough && t(" · pilih drive lain")}</>
+                : t("Ruang disk akan diperiksa oleh installer.")}
+            </p>
+          )}
+        </div>
+
+        {app.source !== "github" && <SupportNote installer={app.installer} />}
+
+        {loading ? (
+          <p className="flex items-center gap-2 text-sm text-mute"><Spinner className="size-4" /> {t("Memeriksa versi {v} di winget…", { v: inst.version })}</p>
+        ) : !sameAvailable && (
+          <div className="rounded-xl border border-warning/40 bg-warning-soft p-3.5">
+            <p className="flex items-start gap-2 text-sm text-ink">
+              <LuTriangleAlert className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden />
+              {latest
+                ? t("Versi {v} sudah tidak tersedia untuk diunduh, jadi tidak bisa dipasang ulang di folder baru.", { v: inst.version })
+                : t("Daftar versi tidak bisa dibaca. Periksa koneksi internet, lalu buka dialog ini lagi.")}
+            </p>
+            {latest && (
+              <label className="mt-2.5 ml-6 flex items-center gap-2 text-sm text-ink-2">
+                <input type="checkbox" checked={useLatest} onChange={(e) => setUseLatest(e.target.checked)} className="size-4 accent-[var(--w-accent)]" />
+                {t("Pindahkan sekaligus update ke versi {v}", { v: latest })}
+              </label>
+            )}
+          </div>
+        )}
+
+        <div className="rounded-xl border border-line-soft bg-surface-2/50 p-3.5 text-[13px] text-ink-2">
+          <p className="mb-1.5 font-medium text-ink">{t("Yang dilakukan Winsta")}</p>
+          <ol className="list-decimal space-y-1 pl-5">
+            <li>{t("Menghapus {name} dari folder sekarang dengan uninstaller-nya.", { name: app.name })}</li>
+            <li>{t("Memasang versi {v} di folder baru.", { v: target || inst.version })}</li>
+            <li>{t("Menawarkan untuk menghapus folder lama bila masih tersisa.")}</li>
+          </ol>
+          <p className="mt-2 text-xs text-mute">
+            {t("Pengaturan di AppData biasanya tetap ada. Tutup aplikasinya dulu, dan simpan di tempat lain file buatanmu yang ada di folder aplikasi.")}
+          </p>
+        </div>
+        {blocker && <p className="rounded-lg bg-error-soft px-3 py-2 text-[13px] text-error">{t(blocker)}</p>}
+      </div>
+      <Footer>
+        <Button variant="ghost" onClick={closeDialogs}>{t("Batal")}</Button>
+        <Button variant="primary" disabled={!canMove} onClick={submit} icon={<LuFolderInput className="size-4" aria-hidden />}>
+          {t("Pindahkan ke {d}:", { d: toDrive })}
+        </Button>
+      </Footer>
+    </>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Paket siap pasang
+// ---------------------------------------------------------------------------
+function BundleBody({ bundle }: { bundle: Bundle }) {
+  const drives = useStore((s) => s.drives);
+  const installed = useStore((s) => s.installed);
+  const defaultRoot = useStore((s) => s.settings.defaultRoot);
+  const busyIds = useStore((s) => s.tasks.filter((x) => x.status === "queued" || x.status === "running").map((x) => x.appId).join("|"));
+  const busy = new Set(busyIds.split("|"));
+  const apps = bundle.apps.map((id) => getApp(id)).filter((a): a is App => !!a);
+  const available = apps.filter((a) => !installed[a.id] && !busy.has(a.id));
+  const [picked, setPicked] = useState<string[]>(() => available.map((a) => a.id));
+  const [mode, setMode] = useState<"default" | "custom">("default");
+  const [customRoot, setCustomRoot] = useState("D:\\Apps");
+
+  const root = mode === "default" ? defaultRoot : customRoot.trim();
+  const chosen = available.filter((a) => picked.includes(a.id));
+  // Dua aplikasi bernama sama (mis. FilmCraft dari winget dan dari GitHub) tidak boleh berbagi folder.
+  const folderCount = new Map<string, number>();
+  for (const a of chosen) folderCount.set(folderName(a.name).toLowerCase(), (folderCount.get(folderName(a.name).toLowerCase()) ?? 0) + 1);
+  const pathFor = (a: App) => {
+    if (locationSupport(a.installer) === "no") return "";
+    const base = folderName(a.name);
+    const dup = (folderCount.get(base.toLowerCase()) ?? 0) > 1;
+    return joinPath(root, dup ? folderName(`${base} (${a.publisher || a.source || a.id})`) : base);
+  };
+  const drive = drives.find((d) => d.id === driveOf(root || "C:"));
+  const needMB = chosen.reduce((n, a) => n + (a.sizeMB > 0 ? a.sizeMB * 1.7 : 0), 0);
+  const enough = !drive || drive.freeGB * 1024 > Math.max(needMB, 50);
+  const admin = chosen.filter((a) => a.needsAdmin).length;
+  const fixed = chosen.filter((a) => locationSupport(a.installer) === "no").length;
+  const canInstall = chosen.length > 0 && enough && (mode === "default" || /^[A-Za-z]:\\./.test(expandPath(root)));
+  const toggle = (id: string) => setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]));
+
+  const submit = () => {
+    if (!canInstall) return;
+    for (const a of chosen) installApp(a.id, { version: "", path: pathFor(a), scope: "auto" });
+    closeDialogs();
+    setState({ queueOpen: true });
+    toast({ tone: "info", title: t("{n} aplikasi masuk antrian", { n: chosen.length }), body: t("Dipasang satu per satu. Kamu bisa terus memakai Winsta.") });
+  };
+
+  return (
+    <>
+      <div className="px-6 pt-6 pr-12">
+        <DialogTitle className="font-display text-xl font-semibold text-ink">{bundle.custom ? bundle.name : t("Paket {name}", { name: t(bundle.name) })}</DialogTitle>
+        <p className="text-[13px] text-mute">{t(bundle.description)} · {t("{n} aplikasi", { n: apps.length })}</p>
+      </div>
+      <div className="space-y-5 px-6 py-5">
+        <div>
+          <div className="mb-2 flex items-baseline justify-between">
+            <Label>{t("Aplikasi dalam paket")}</Label>
+            {available.length > 1 && (
+              <button
+                type="button"
+                onClick={() => setPicked(chosen.length === available.length ? [] : available.map((a) => a.id))}
+                className="text-xs font-medium text-accent hover:underline"
+              >
+                {t(chosen.length === available.length ? "Kosongkan pilihan" : "Pilih semua")}
+              </button>
+            )}
+          </div>
+          <ul className="divide-y divide-line-soft overflow-hidden rounded-xl border border-line">
+            {apps.map((a) => {
+              const done = !!installed[a.id];
+              const queued = busy.has(a.id);
+              return (
+                <li key={a.id}>
+                  <label className={cx("flex items-center gap-3 px-3.5 py-2.5", done || queued ? "opacity-60" : "cursor-pointer hover:bg-surface-2")}>
+                    <input
+                      type="checkbox"
+                      checked={!done && !queued && picked.includes(a.id)}
+                      disabled={done || queued}
+                      onChange={() => toggle(a.id)}
+                      className="size-4 accent-[var(--w-accent)]"
+                    />
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-sm font-medium text-ink">{a.name}</span>
+                      <span className="block truncate text-xs text-mute">{t(a.tagline)}</span>
+                    </span>
+                    {done
+                      ? <Badge tone="success">{t("Terpasang")}</Badge>
+                      : queued
+                        ? <Badge tone="accent">{t("Dalam antrian")}</Badge>
+                        : <span className="shrink-0 text-xs text-mute">{[a.source === "github" ? "GitHub" : INSTALLER_LABEL[a.installer], a.sizeMB > 0 && formatSize(a.sizeMB)].filter(Boolean).join(" · ")}</span>}
+                  </label>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+
+        {available.length > 0 && (
+          <div>
+            <Label>{t("Lokasi instalasi")}</Label>
+            <div className="space-y-2" role="radiogroup" aria-label={t("Lokasi instalasi")}>
+              <LocationCard checked={mode === "default"} onSelect={() => setMode("default")} title={t("Lokasi default Winsta")} desc={t("Tiap aplikasi di subfolder sendiri")}>
+                <p className="mt-2 truncate font-mono text-xs text-ink-2">{joinPath(defaultRoot, "…")}</p>
+              </LocationCard>
+              <LocationCard checked={mode === "custom"} onSelect={() => setMode("custom")} title={t("Folder pilihan sendiri")} desc={t("Misalnya drive D: untuk menghemat SSD sistem")}>
+                {mode === "custom" && (
+                  <div className="mt-3 flex gap-2">
+                    <input
+                      value={customRoot}
+                      onChange={(e) => setCustomRoot(e.target.value)}
+                      onClick={(e) => e.stopPropagation()}
+                      aria-label={t("Folder tujuan")}
+                      spellCheck={false}
+                      className="h-9 min-w-0 flex-1 rounded-lg border border-line bg-bg px-3 font-mono text-[13px] text-ink outline-none focus:border-accent"
+                    />
+                    <Button
+                      icon={<LuFolderOpen className="size-4" aria-hidden />}
+                      onClick={async (e) => {
+                        e.stopPropagation();
+                        const p = await pickFolder(customRoot);
+                        if (p) setCustomRoot(p);
+                      }}
+                    >
+                      {t("Pilih…")}
+                    </Button>
+                  </div>
+                )}
+              </LocationCard>
+            </div>
+            <ul className="mt-2.5 space-y-1 text-xs">
+              <li className={cx("flex items-center gap-1.5", !drive ? "text-mute" : enough ? "text-success" : "text-error")}>
+                {enough ? <LuCircleCheck className="size-3.5" aria-hidden /> : <LuCircleAlert className="size-3.5" aria-hidden />}
+                {drive
+                  ? <>{t("{drive}: {gb} GB tersisa", { drive: t(drive.label).replace(/:\s*$/, ""), gb: drive.freeGB.toLocaleString(locale(), { maximumFractionDigits: 1 }) })}{needMB > 0 && t(", butuh ±{size}", { size: formatSize(needMB) })}{!enough && t(" · pilih drive lain")}</>
+                  : t("Ruang disk akan diperiksa oleh installer.")}
+              </li>
+              {fixed > 0 && (
+                <li className="flex items-center gap-1.5 text-mute">
+                  <LuInfo className="size-3.5" aria-hidden /> {t("{n} aplikasi (MSIX) dipasang Windows di lokasinya sendiri.", { n: fixed })}
+                </li>
+              )}
+              {admin > 0 && (
+                <li className="flex items-center gap-1.5 text-mute">
+                  <LuInfo className="size-3.5" aria-hidden /> {t("{n} aplikasi butuh izin admin; Windows akan menanyakannya (UAC).", { n: admin })}
+                </li>
+              )}
+            </ul>
+          </div>
+        )}
+        {available.length === 0 && (
+          <p className="flex items-center gap-2 rounded-lg bg-success-soft px-3 py-2 text-[13px] text-ink">
+            <LuCircleCheck className="size-4 text-success" aria-hidden /> {t("Semua aplikasi di paket ini sudah terpasang atau sedang dipasang.")}
+          </p>
+        )}
+      </div>
+      <Footer
+        left={bundle.custom && (
+          <Button variant="ghost" icon={<LuPencil className="size-4" aria-hidden />} onClick={() => openDialog({ bundleEdit: bundle.id })}>
+            {t("Ubah paket")}
+          </Button>
+        )}
+      >
+        <Button variant="ghost" onClick={closeDialogs}>{t(available.length ? "Batal" : "Tutup")}</Button>
+        {available.length > 0 && (
+          <Button variant="primary" disabled={!canInstall} onClick={submit} icon={<LuDownload className="size-4" aria-hidden />}>
+            {t("Pasang {n} aplikasi", { n: chosen.length })}
+          </Button>
+        )}
+      </Footer>
+    </>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Buat atau ubah paket sendiri
+// ---------------------------------------------------------------------------
+function BundleEditBody({ id }: { id: string }) {
+  const existing = useStore((s) => s.customBundles.find((b) => b.id === id));
+  const candidates = useStore(bundleCandidates);
+  const installedIds = useStore((s) => Object.keys(s.installed).join("|"));
+  const installed = new Set(installedIds.split("|"));
+  const [name, setName] = useState(existing?.name ?? "");
+  const [picked, setPicked] = useState<string[]>(() => existing?.apps.map((a) => a.id) ?? []);
+  const [filter, setFilter] = useState("");
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [remote, setRemote] = useState<{ query: string; winget: string[]; github: string[]; loading: boolean }>({ query: "", winget: [], github: [], loading: false });
+  useStore((s) => s.apps);
+
+  // Cari juga di winget dan GitHub (sama seperti kotak pencarian di Jelajahi), dengan jeda saat mengetik.
+  useEffect(() => {
+    const q = filter.trim();
+    if (q.length < 2) {
+      setRemote({ query: "", winget: [], github: [], loading: false });
+      return;
+    }
+    setRemote((r) => ({ ...r, loading: true }));
+    let alive = true;
+    const id = window.setTimeout(async () => {
+      const res = await searchForBundle(q);
+      if (alive) setRemote({ query: q, ...res, loading: false });
+    }, 500);
+    return () => {
+      alive = false;
+      window.clearTimeout(id);
+    };
+  }, [filter]);
+
+  // Aplikasi yang dipilih tapi tidak ada di daftar awal (dari pencarian, atau sudah di-uninstall) tetap ditampilkan.
+  const local = new Set(candidates.map((c) => c.id));
+  const extra = [...new Set([...(existing?.apps.map((a) => a.id) ?? []), ...picked])].filter((x) => !local.has(x)).map((x) => getApp(x)).filter((a): a is App => !!a);
+  const all = [...candidates, ...extra];
+  const f = compactName(filter.trim());
+  const shown = all.filter((a) => !f || compactName(a.name).includes(f) || compactName(a.packageId).includes(f));
+  const shownIds = new Set(shown.map((a) => a.id));
+  const fromWinget = remote.winget.filter((x) => !shownIds.has(x)).map((x) => getApp(x)).filter((a): a is App => !!a);
+  const fromGithub = remote.github.filter((x) => !shownIds.has(x)).map((x) => getApp(x)).filter((a): a is App => !!a);
+  const installedPickable = all.filter((a) => installed.has(a.id));
+  const toggle = (appId: string) => setPicked((p) => (p.includes(appId) ? p.filter((x) => x !== appId) : [...p, appId]));
+  const canSave = name.trim().length > 0 && picked.length > 0;
+
+  const save = () => {
+    if (!canSave) return;
+    const saved = saveCustomBundle({ id: existing?.id, name, apps: picked });
+    toast({ tone: "success", title: t("Paket “{name}” disimpan", { name: name.trim() }), body: t("{n} aplikasi. Buka dari Jelajahi → Paket siap pasang.", { n: picked.length }) });
+    openDialog({ bundle: saved });
+  };
+
+  return (
+    <>
+      <div className="px-6 pt-6 pr-12">
+        <DialogTitle className="font-display text-xl font-semibold text-ink">{t(existing ? "Ubah paket" : "Buat paket sendiri")}</DialogTitle>
+        <p className="text-[13px] text-mute">{t("Pilih aplikasi yang biasa kamu pasang, lalu pasang semuanya sekaligus kapan saja.")}</p>
+      </div>
+      <div className="space-y-5 px-6 py-5">
+        <div>
+          <Label>{t("Nama paket")}</Label>
+          <input
+            value={name}
+            onChange={(e) => setName(e.target.value.slice(0, 40))}
+            placeholder={t("Misalnya: Laptop kantor")}
+            aria-label={t("Nama paket")}
+            className="h-9 w-full rounded-lg border border-line bg-bg px-3 text-sm text-ink outline-none focus:border-accent"
+          />
+        </div>
+        <div>
+          <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
+            <Label>{t("Aplikasi ({n} dipilih)", { n: picked.length })}</Label>
+            <span className="flex gap-3 text-xs font-medium">
+              {installedPickable.length > 0 && (
+                <button type="button" className="text-accent hover:underline" onClick={() => setPicked((p) => [...new Set([...p, ...installedPickable.map((a) => a.id)])])}>
+                  {t("Tambah semua yang terpasang ({n})", { n: installedPickable.length })}
+                </button>
+              )}
+              {picked.length > 0 && (
+                <button type="button" className="text-mute hover:text-ink" onClick={() => setPicked([])}>{t("Kosongkan pilihan")}</button>
+              )}
+            </span>
+          </div>
+          <input
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+            placeholder={t("Cari aplikasi…")}
+            aria-label={t("Cari aplikasi")}
+            className="mb-2 h-9 w-full rounded-lg border border-line bg-bg px-3 text-sm text-ink outline-none focus:border-accent"
+          />
+          <div className="max-h-80 overflow-y-auto rounded-xl border border-line">
+            <ul className="divide-y divide-line-soft">
+              {shown.map((a) => <PickRow key={a.id} app={a} checked={picked.includes(a.id)} installed={installed.has(a.id)} onToggle={() => toggle(a.id)} />)}
+            </ul>
+            {[["winget", fromWinget, "Dari winget"], ["github", fromGithub, "Dari GitHub"]].map(([key, list, label]) => (list as App[]).length > 0 && (
+              <div key={key as string}>
+                <p className="border-y border-line-soft bg-surface-2/60 px-3.5 py-1.5 text-[11px] font-semibold tracking-wider text-mute uppercase">{t(label as string)}</p>
+                <ul className="divide-y divide-line-soft">
+                  {(list as App[]).map((a) => <PickRow key={a.id} app={a} checked={picked.includes(a.id)} installed={installed.has(a.id)} onToggle={() => toggle(a.id)} />)}
+                </ul>
+              </div>
+            ))}
+            {remote.loading && (
+              <p className="flex items-center gap-2 border-t border-line-soft px-3.5 py-3 text-sm text-mute">
+                <Spinner className="size-4" /> {t("Mencari di winget dan GitHub…")}
+              </p>
+            )}
+            {!remote.loading && shown.length === 0 && fromWinget.length === 0 && fromGithub.length === 0 && (
+              <p className="px-3.5 py-6 text-center text-sm text-mute">{t("Tidak ada aplikasi yang cocok.")}</p>
+            )}
+          </div>
+          <p className="mt-2 text-xs text-mute">
+            {t("Ketik nama aplikasi untuk mencarinya juga di winget dan GitHub.")}
+          </p>
+        </div>
+      </div>
+      <Footer
+        left={existing && (
+          <Button
+            variant={confirmDelete ? "danger" : "ghost"}
+            icon={<LuTrash2 className="size-4" aria-hidden />}
+            onClick={() => {
+              if (!confirmDelete) return setConfirmDelete(true);
+              deleteCustomBundle(existing.id);
+              closeDialogs();
+              toast({ tone: "info", title: t("Paket “{name}” dihapus", { name: existing.name }) });
+            }}
+          >
+            {t(confirmDelete ? "Klik lagi untuk menghapus" : "Hapus paket")}
+          </Button>
+        )}
+      >
+        <Button variant="ghost" onClick={closeDialogs}>{t("Batal")}</Button>
+        <Button variant="primary" disabled={!canSave} onClick={save} icon={<LuCheck className="size-4" aria-hidden />}>
+          {t("Simpan paket")}
+        </Button>
+      </Footer>
+    </>
+  );
+}
+
+function PickRow({ app, checked, installed, onToggle }: { app: App; checked: boolean; installed: boolean; onToggle: () => void }) {
+  return (
+    <li>
+      <label className="flex cursor-pointer items-center gap-3 px-3.5 py-2 hover:bg-surface-2">
+        <input type="checkbox" checked={checked} onChange={onToggle} className="size-4 accent-[var(--w-accent)]" />
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-sm text-ink">{app.name}</span>
+          <span className="block truncate font-mono text-[11px] text-mute">{app.packageId}</span>
+        </span>
+        {app.source === "github" && <Badge>GitHub</Badge>}
+        {installed && <Badge tone="success">{t("Terpasang")}</Badge>}
+      </label>
+    </li>
+  );
+}
+
 function LeftoversBody() {
   const c = useStore((s) => s.cleanup);
   const [off, setOff] = useState<string[]>([]);
@@ -607,9 +1100,13 @@ function LeftoversBody() {
   return (
     <>
       <div className="px-6 pt-6 pr-12">
-        <DialogTitle className="font-display text-xl font-semibold text-ink">{t("Bersihkan sisa {name}?", { name: c.name })}</DialogTitle>
+        <DialogTitle className="font-display text-xl font-semibold text-ink">
+          {c.reason === "move" ? t("Hapus folder lama {name}?", { name: c.name }) : t("Bersihkan sisa {name}?", { name: c.name })}
+        </DialogTitle>
         <p className="mt-1 text-[13px] text-mute">
-          {t("Uninstaller sudah selesai, tapi meninggalkan {n} folder atau file berikut. Centang yang ingin dihapus permanen.", { n: c.items.length })}
+          {c.reason === "move"
+            ? t("{name} sudah dipasang di folder baru, tapi folder lamanya masih berisi file. Periksa dulu bila kamu pernah menyimpan file sendiri di sana.", { name: c.name })
+            : t("Uninstaller sudah selesai, tapi meninggalkan {n} folder atau file berikut. Centang yang ingin dihapus permanen.", { n: c.items.length })}
         </p>
       </div>
       <div className="space-y-3 px-6 py-5">

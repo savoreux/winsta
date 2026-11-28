@@ -1,7 +1,7 @@
 import { Menu, MenuButton, MenuItem, MenuItems, Popover, PopoverButton, PopoverPanel } from "@headlessui/react";
 import { useEffect, useRef, useState } from "react";
 import {
-  LuCheck, LuCircleAlert, LuCircleCheck, LuCompass, LuHardDrive, LuHistory, LuInfo, LuListChecks,
+  LuChartPie, LuCheck, LuCircleAlert, LuCircleCheck, LuCompass, LuHardDrive, LuHistory, LuInfo, LuListChecks,
   LuHeart, LuMinus, LuMonitor, LuMoon, LuPackage, LuRefreshCw, LuSearch, LuSettings, LuSquare,
   LuRotateCw, LuSun, LuX,
 } from "react-icons/lu";
@@ -140,8 +140,9 @@ const NAV: { view: View; label: string; Icon: typeof LuCompass; key: string }[] 
   { view: "discover", label: "Jelajahi", Icon: LuCompass, key: "1" },
   { view: "installed", label: "Terpasang", Icon: LuPackage, key: "2" },
   { view: "updates", label: "Update", Icon: LuRefreshCw, key: "3" },
-  { view: "history", label: "Riwayat", Icon: LuHistory, key: "4" },
-  { view: "settings", label: "Pengaturan", Icon: LuSettings, key: "5" },
+  { view: "storage", label: "Ruang disk", Icon: LuChartPie, key: "4" },
+  { view: "history", label: "Riwayat", Icon: LuHistory, key: "5" },
+  { view: "settings", label: "Pengaturan", Icon: LuSettings, key: "6" },
 ];
 
 function UpdateBadge() {
@@ -241,21 +242,28 @@ export function Sidebar() {
         <p className="mb-3 flex items-center gap-2 text-[11px] font-semibold tracking-wider text-mute uppercase">
           <LuHardDrive className="size-3.5" aria-hidden /> {t("Penyimpanan")}
         </p>
-        <ul className="space-y-3">
+        <ul className="space-y-1.5">
           {drives.map((d) => {
             const used = 1 - d.freeGB / d.totalGB;
             const low = d.freeGB < 2;
             return (
               <li key={d.id}>
-                <div className="mb-1 flex justify-between text-xs">
-                  <span className="text-ink-2">{d.label}</span>
-                  <span className={cx("tabular-nums", low ? "font-medium text-error" : "text-mute")}>
-                    {dec(d.freeGB)} GB
+                <button
+                  type="button"
+                  onClick={() => setState({ view: "storage", storageDrive: d.id, query: "" })}
+                  title={`${t("{free} GB tersisa dari {total} GB", { free: dec(d.freeGB), total: dec(d.totalGB) })}\n${t("Klik untuk melihat aplikasi di drive ini")}`}
+                  className="-mx-1.5 block w-[calc(100%+12px)] rounded-md px-1.5 py-1 text-left transition-colors hover:bg-surface-2/70"
+                >
+                  <span className="mb-1 flex justify-between text-xs">
+                    <span className="text-ink-2">{d.label}</span>
+                    <span className={cx("tabular-nums", low ? "font-medium text-error" : "text-mute")}>
+                      {dec(d.freeGB)} GB
+                    </span>
                   </span>
-                </div>
-                <div className="h-1 overflow-hidden rounded-full bg-surface-3" title={t("{free} GB tersisa dari {total} GB", { free: dec(d.freeGB), total: dec(d.totalGB) })}>
-                  <div className={cx("h-full rounded-full", low ? "bg-error" : "bg-accent")} style={{ width: `${used * 100}%` }} />
-                </div>
+                  <span className="block h-1 overflow-hidden rounded-full bg-surface-3">
+                    <span className={cx("block h-full rounded-full", low ? "bg-error" : "bg-accent")} style={{ width: `${used * 100}%` }} />
+                  </span>
+                </button>
               </li>
             );
           })}
@@ -269,12 +277,13 @@ export function Sidebar() {
 // Top bar: pencarian + antrian
 // ---------------------------------------------------------------------------
 /** Halaman yang memfilter isinya sendiri dengan kotak pencarian atas. */
-const FILTER_VIEWS: View[] = ["installed", "updates", "history"];
+const FILTER_VIEWS: View[] = ["installed", "updates", "storage", "history"];
 
 const PLACEHOLDER: Record<View, string> = {
   discover: "Cari aplikasi di winget dan GitHub, atau tempel alamat repo GitHub…",
   installed: "Cari di aplikasi terpasang…",
   updates: "Cari di daftar update…",
+  storage: "Cari di aplikasi terpasang…",
   history: "Cari di riwayat…",
   settings: "Cari aplikasi di winget dan GitHub, atau tempel alamat repo GitHub…",
 };

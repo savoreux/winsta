@@ -23,6 +23,16 @@ export interface InstallArgs {
 export interface InstallLocation {
   name: string;
   path: string;
+  /** EstimatedSize di registry (KB), 0 bila tidak dicatat. */
+  sizeKb?: number;
+}
+
+export interface FolderSize {
+  path: string;
+  /** null bila folder tidak ada atau terlalu umum untuk dihitung (mis. Program Files). */
+  bytes: number | null;
+  files: number;
+  complete: boolean;
 }
 
 export const winget = {
@@ -54,6 +64,9 @@ export const winget = {
 export const system = {
   drives: () => invoke<Drive[]>("system_drives"),
   installLocations: () => invoke<InstallLocation[]>("install_locations"),
+  /** Hitung ukuran folder (hanya membaca, tanpa mengikuti link). */
+  folderSizes: (paths: string[]) => invoke<FolderSize[]>("folder_sizes", { paths }),
+  pathsExist: (paths: string[]) => invoke<boolean[]>("paths_exist", { paths }),
   localAppData: () => invoke<string>("local_app_data"),
   openPath: (path: string) => invoke<void>("open_path", { path }),
   openUrl: (url: string) => invoke<void>("open_url", { url }),

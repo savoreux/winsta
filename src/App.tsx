@@ -8,6 +8,7 @@ import { Discover } from "./pages/Discover";
 import { History } from "./pages/History";
 import { Installed } from "./pages/Installed";
 import { Settings } from "./pages/Settings";
+import { Storage } from "./pages/Storage";
 import { Updates } from "./pages/Updates";
 import { go, startup, useStore } from "./state/store";
 
@@ -15,10 +16,11 @@ const PAGES: Record<View, () => React.JSX.Element> = {
   discover: Discover,
   installed: Installed,
   updates: Updates,
+  storage: Storage,
   history: History,
   settings: Settings,
 };
-const ORDER: View[] = ["discover", "installed", "updates", "history", "settings"];
+const ORDER: View[] = ["discover", "installed", "updates", "storage", "history", "settings"];
 
 export function App() {
   const view = useStore((s) => s.view);

@@ -101,6 +101,8 @@ export interface Installed {
    * (mis. Audacity 3 dan 4 memakai installer berbeda, jadi rollback bisa meninggalkan keduanya).
    */
   versions?: string[];
+  /** Perkiraan ukuran dari registry Windows (EstimatedSize, KB). */
+  estKB?: number;
 }
 
 /** Aplikasi yang dipasang di luar Winsta/winget: tampil, tapi tidak bisa dikelola. */
@@ -112,6 +114,7 @@ export interface Unmanaged {
   glyph: string;
   hue: number;
   path?: string;
+  estKB?: number;
 }
 
 export interface Drive {
@@ -121,7 +124,7 @@ export interface Drive {
   totalGB: number;
 }
 
-export type TaskKind = "install" | "update" | "rollback" | "uninstall";
+export type TaskKind = "install" | "update" | "rollback" | "uninstall" | "move";
 export type TaskStatus = "queued" | "running" | "done" | "error";
 
 export interface Task {
@@ -131,6 +134,8 @@ export interface Task {
   targetVersion: string;
   fromVersion?: string;
   path: string;
+  /** Pindah: folder lama aplikasi. */
+  fromPath?: string;
   scope: ScopeChoice;
   status: TaskStatus;
   progress: number;
@@ -140,11 +145,11 @@ export interface Task {
   finishedAt?: number;
   /** Rollback: uninstall versi aktif dulu (selalu, sejak 0.1.1). */
   uninstallFirst?: boolean;
-  /** Rollback: versi lama sudah terhapus; saat dicoba ulang, langsung pasang versi tujuan. */
+  /** Rollback/pindah: versi lama sudah terhapus; saat dicoba ulang, langsung pasang versi tujuan. */
   oldRemoved?: boolean;
   /** Windows perlu di-restart untuk menuntaskan tugas ini. */
   restart?: boolean;
-  /** Rollback: kunci versi setelah selesai. */
+  /** Rollback/pindah: kunci versi setelah selesai. */
   pin?: boolean;
   /** Rollback: sumber versi tujuan. */
   fromArchive?: boolean;
@@ -189,4 +194,12 @@ export interface Settings {
 
 export type CheckStatus = "idle" | "checking" | "done" | "error";
 
-export type View = "discover" | "installed" | "updates" | "history" | "settings";
+export type View = "discover" | "installed" | "updates" | "storage" | "history" | "settings";
+
+/** Ukuran folder aplikasi yang sudah dihitung (halaman Ruang disk). */
+export interface SizeInfo {
+  bytes: number;
+  /** Sebagian isi folder tidak terbaca, jadi ukuran sebenarnya bisa lebih besar. */
+  partial?: boolean;
+  at: number;
+}

@@ -4,7 +4,7 @@ import type { App } from "../lib/types";
 import { activeTaskFor, availableUpdates, openDialog, updateApps, useStore } from "../state/store";
 import { Button } from "./ui";
 
-const RUNNING_VERB = { install: "Memasang", update: "Mengupdate", rollback: "Rollback", uninstall: "Menghapus" } as const;
+const RUNNING_VERB = { install: "Memasang", update: "Mengupdate", rollback: "Rollback", uninstall: "Menghapus", move: "Memindahkan" } as const;
 
 /** Tombol aksi utama untuk satu aplikasi, sesuai keadaannya. */
 export function AppAction({ app, size = "sm" }: { app: App; size?: "sm" | "md" }) {

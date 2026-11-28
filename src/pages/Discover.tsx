@@ -1,17 +1,18 @@
 import { useEffect, useMemo, type ReactNode } from "react";
 import {
-  LuArchiveRestore, LuArrowRight, LuFolderOpen, LuGithub, LuPackage, LuRefreshCw, LuShieldCheck,
-  LuStar, LuTriangleAlert,
+  LuArchiveRestore, LuArrowRight, LuClapperboard, LuCode, LuFolderOpen, LuGamepad2, LuGithub, LuGraduationCap, LuLaptop,
+  LuLock, LuPackage, LuPackagePlus, LuPlus, LuRefreshCw, LuShieldCheck, LuStar, LuTriangleAlert,
 } from "react-icons/lu";
 import { AppAction } from "../components/AppAction";
 import { ExternalLink } from "../components/ExternalLink";
 import { Button, Spinner } from "../components/ui";
+import { BUNDLES, type Bundle } from "../data/bundles";
 import { CATALOG, CATEGORIES, SHORT_ID } from "../data/catalog";
 import { cx, formatCount, formatSize } from "../lib/format";
 import { t } from "../lib/i18n";
 import type { App } from "../lib/types";
 import {
-  checkUpdates, getApp, go, openDialog, searchGithub, searchWinget, setState, updateApps, updatesToRun, useStore,
+  bundleById, checkUpdates, getApp, getState, go, openDialog, searchGithub, searchWinget, setState, updateApps, updatesToRun, useStore,
 } from "../state/store";
 
 /** Hasil pencarian dari dua sumber sekaligus: repositori winget dan GitHub. */
@@ -187,6 +188,7 @@ export function Discover() {
     <div className="space-y-8">
       <UpdateBanner />
       {category === "all" && <Spotlight />}
+      {category === "all" && <Bundles />}
       <section>
         <div className="mb-4 flex flex-wrap gap-2" role="tablist" aria-label={t("Kategori")}>
           {[{ id: "all", label: "Semua" }, ...CATEGORIES].map((c) => (
@@ -254,6 +256,74 @@ function UpdateBanner() {
         {t("Update semua")}{sizeMB > 0 ? ` · ${formatSize(sizeMB)}` : ""}
       </Button>
     </div>
+  );
+}
+
+const BUNDLE_ICON: Record<string, typeof LuLaptop> = {
+  "new-pc": LuLaptop,
+  student: LuGraduationCap,
+  gaming: LuGamepad2,
+  developer: LuCode,
+  creator: LuClapperboard,
+  privacy: LuLock,
+};
+
+/** Paket siap pasang: beberapa aplikasi sekaligus, ke satu folder pilihan. */
+function Bundles() {
+  const customList = useStore((s) => s.customBundles);
+  const custom = customList.map((c) => bundleById(getState(), c.id)).filter((b): b is Bundle => !!b);
+  return (
+    <section aria-labelledby="bundles-title">
+      <div className="mb-3 flex items-baseline justify-between gap-2">
+        <h2 id="bundles-title" className="font-display text-xl font-semibold tracking-tight text-ink">{t("Paket siap pasang")}</h2>
+        <span className="text-sm text-mute">{t("Pilih aplikasinya, pilih drive, pasang sekaligus")}</span>
+      </div>
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+        {BUNDLES.map((b) => <BundleCard key={b.id} bundle={b} />)}
+        {custom.map((b) => <BundleCard key={b.id} bundle={b} />)}
+        <button
+          type="button"
+          onClick={() => openDialog({ bundleEdit: "new" })}
+          className="flex items-center gap-3.5 rounded-xl border border-dashed border-line p-4 text-left text-ink-2 transition-colors hover:border-accent/60 hover:bg-surface-2/50 hover:text-ink"
+        >
+          <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-surface-2 text-accent">
+            <LuPlus className="size-5" aria-hidden />
+          </span>
+          <span className="min-w-0">
+            <span className="block font-semibold text-ink">{t("Buat paket sendiri")}</span>
+            <span className="block text-sm">{t("Pilih aplikasimu sendiri, simpan, lalu pasang sekaligus kapan saja.")}</span>
+          </span>
+        </button>
+      </div>
+    </section>
+  );
+}
+
+function BundleCard({ bundle }: { bundle: Bundle }) {
+  const Icon = bundle.custom ? LuPackagePlus : BUNDLE_ICON[bundle.id] ?? LuPackage;
+  const names = bundle.apps.map((id) => getApp(id)?.name).filter(Boolean) as string[];
+  const done = useStore((s) => bundle.apps.filter((id) => s.installed[id]).length);
+  const preview = names.slice(0, 4).join(", ") + (names.length > 4 ? ` +${names.length - 4}` : "");
+  return (
+    <button
+      type="button"
+      onClick={() => openDialog({ bundle: bundle.id })}
+      className="group flex items-start gap-3.5 rounded-xl border border-line bg-surface p-4 text-left transition-colors hover:border-accent/50 hover:bg-surface-2/50"
+    >
+      <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-accent-soft text-accent">
+        <Icon className="size-5" aria-hidden />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="flex items-baseline justify-between gap-2">
+          <span className="min-w-0 truncate font-semibold text-ink">{bundle.custom ? bundle.name : t(bundle.name)}</span>
+          <span className="shrink-0 text-xs text-mute tabular-nums">
+            {done > 0 ? t("{done}/{n} terpasang", { done, n: bundle.apps.length }) : t("{n} aplikasi", { n: bundle.apps.length })}
+          </span>
+        </span>
+        <span className="block text-sm text-ink-2">{t(bundle.description)}</span>
+        <span className="mt-1.5 block truncate text-xs text-mute" title={names.join(", ")}>{preview}</span>
+      </span>
+    </button>
   );
 }
 

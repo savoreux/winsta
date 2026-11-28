@@ -1,4 +1,5 @@
 mod cleanup;
+mod disk;
 mod github;
 mod selfupdate;
 mod system;
@@ -359,6 +360,7 @@ struct DriveDto {
 struct LocationDto {
     name: String,
     path: String,
+    size_kb: u64,
 }
 
 /// Drive lokal dan removable beserta ruang kosongnya.
@@ -376,7 +378,39 @@ async fn system_drives() -> Result<Vec<DriveDto>, String> {
 /// Lokasi install yang dicatat Windows (registry Uninstall), dicocokkan dengan nama di `winget list`.
 #[tauri::command]
 async fn install_locations() -> Result<Vec<LocationDto>, String> {
-    blocking(|| Ok(system::install_locations()?.into_iter().map(|l| LocationDto { name: l.name, path: l.path }).collect())).await
+    blocking(|| Ok(system::install_locations()?.into_iter().map(|l| LocationDto { name: l.name, path: l.path, size_kb: l.size_kb }).collect())).await
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FolderSizeDto {
+    path: String,
+    bytes: Option<u64>,
+    files: u64,
+    complete: bool,
+}
+
+/// Apakah path masih ada. Dipakai untuk mengecek aplikasi GitHub yang mungkin sudah dihapus di luar Winsta.
+#[tauri::command]
+fn paths_exist(paths: Vec<String>) -> Vec<bool> {
+    paths.iter().map(|p| !p.trim().is_empty() && std::path::Path::new(&winget::expand_env(p)).exists()).collect()
+}
+
+/// Ukuran folder aplikasi (hanya membaca). Folder induk seperti Program Files atau akar drive
+/// tidak dihitung, karena itu tanda lokasinya tercatat salah.
+#[tauri::command]
+async fn folder_sizes(paths: Vec<String>) -> Result<Vec<FolderSizeDto>, String> {
+    blocking(move || {
+        let bases = cleanup::Bases::from_env();
+        let expanded: Vec<String> = paths.iter().map(|p| winget::expand_env(p)).collect();
+        let protected = |p: &std::path::Path| cleanup::is_protected(p, &bases);
+        Ok(disk::measure_all(&expanded, &protected, disk::MAX_ENTRIES)
+            .into_iter()
+            .zip(paths)
+            .map(|(r, original)| FolderSizeDto { path: original, bytes: r.bytes, files: r.files, complete: r.complete })
+            .collect())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -403,6 +437,8 @@ pub fn run() {
             open_path,
             system_drives,
             install_locations,
+            folder_sizes,
+            paths_exist,
             local_app_data,
             winget_engine,
             winget_install_client,

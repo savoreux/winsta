@@ -41,6 +41,9 @@
 | 📁 | **Choose install location** | Install apps to the default Winsta folder or any folder you pick, for example drive `D:` to save space on your system SSD. Winsta shows whether each installer type supports a custom location and checks free disk space first. |
 | 🔄 | **Update on launch** | Winsta checks for updates when you open it. No background process, no system tray icon. New versions show up as a number on the Update menu. |
 | ⏪ | **Roll back up to 5 versions** | Go back to an earlier version from the winget repository or GitHub releases, and pin it so Update all leaves it alone. |
+| 💽 | **See what fills each drive** | The Disk space page lists every app by size, per drive. When drive `C:` runs low, Winsta shows which apps can be moved and how much space you'd free. |
+| 🚚 | **Move apps to another drive** | Pick a drive and Winsta reinstalls the same version there, then offers to delete the old folder. Settings in AppData stay where they are. |
+| 📦 | **Ready-made and custom bundles** | New PC, Students, Gaming, Developers, Content creators, Privacy, or make your own from any apps: untick what you don't need, pick a drive, and install the rest in one go. |
 | 🐙 | **Install from GitHub** | Search GitHub or paste a repo address. Winsta picks the right Windows file (MSI, setup .exe, or portable .zip), checks its SHA-256 hash, and installs it. |
 | 🧹 | **Clean uninstall** | After the uninstaller finishes, Winsta checks the app is really gone, then offers to delete leftover folders, AppData, and shortcuts. |
 | 🔍 | **One search box** | Searches winget and GitHub on Discover, and filters the list on Installed, Updates, and History. |
@@ -56,6 +59,14 @@
   <tr>
     <td align="center"><sub>Installed apps, with location and status</sub></td>
     <td align="center"><sub>Roll back to any of the last 5 versions</sub></td>
+  </tr>
+  <tr>
+    <td><img src="assets/screenshot-storage-dark.png" alt="Disk space page: apps sorted by size on each drive, with a warning that drive C: is low" /></td>
+    <td><img src="assets/screenshot-move-dark.png" alt="Moving PowerToys to drive D: from the Move dialog" /></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>See which apps take the most space</sub></td>
+    <td align="center"><sub>Move an app to another drive</sub></td>
   </tr>
 </table>
 
@@ -95,7 +106,7 @@ Short clips recorded on a real PC. Sharper versions play on the [website](https:
 | Shortcut | Action |
 | :---: | --- |
 | <kbd>Ctrl</kbd> + <kbd>K</kbd> | Focus the search box |
-| <kbd>Ctrl</kbd> + <kbd>1</kbd> … <kbd>5</kbd> | Discover · Installed · Update · History · Settings |
+| <kbd>Ctrl</kbd> + <kbd>1</kbd> … <kbd>6</kbd> | Discover · Installed · Update · Disk space · History · Settings |
 | <kbd>Ctrl</kbd> + <kbd>Enter</kbd> | Install from the install dialog |
 | <kbd>Esc</kbd> | Clear the search or close a dialog |
 

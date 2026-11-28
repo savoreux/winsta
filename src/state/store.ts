@@ -2,6 +2,7 @@
 // - "native": berjalan di Tauri dan menjalankan winget sungguhan.
 // - "demo":   di browser biasa, memakai data contoh dan proses simulasi.
 import { useRef, useSyncExternalStore } from "react";
+import { BUNDLES, type Bundle, type CustomBundle } from "../data/bundles";
 import { CATALOG } from "../data/catalog";
 import { DEFAULT_SETTINGS, DEMO_DRIVES, UNMANAGED, fakeSha, seedInstalled, seedLog } from "../data/seed";
 import { compareVersions, expandPath, folderName, glyphOf, hueOf, joinPath, nameKey, setLocalAppData } from "../lib/format";
@@ -9,7 +10,7 @@ import { t as tx, tr } from "../lib/i18n";
 import { WINSTA_REPO, WINSTA_VERSION } from "../lib/version";
 import { isNative, listen } from "../lib/native";
 import type {
-  App, CheckStatus, Drive, GhInstallResult, GhRecord, GhTaskAsset, Installed, LogEntry, ScopeChoice, Settings, Task,
+  App, CheckStatus, Drive, GhInstallResult, GhRecord, GhTaskAsset, Installed, LogEntry, ScopeChoice, Settings, SizeInfo, Task,
   TaskKind, Unmanaged, View,
 } from "../lib/types";
 import * as gh from "../lib/github";
@@ -34,6 +35,12 @@ export interface Dialogs {
   detail?: string;
   /** Sisa file setelah uninstall. */
   leftovers?: boolean;
+  /** Pindahkan aplikasi ke folder atau drive lain. */
+  move?: string;
+  /** Paket siap pasang (ID paket di data/bundles, atau paket buatan pengguna). */
+  bundle?: string;
+  /** Buat ("new") atau ubah paket buatan pengguna. */
+  bundleEdit?: string;
 }
 
 export interface Leftover {
@@ -51,6 +58,8 @@ export interface Cleanup {
   items: Leftover[];
   status: "ready" | "deleting" | "done";
   failed: { path: string; reason: string }[];
+  /** "move": folder lama setelah aplikasi dipindahkan (bukan sisa uninstall). */
+  reason?: "uninstall" | "move";
 }
 
 /** Yang diingat Winsta tentang aplikasi yang ia pasang (winget tidak mencatat lokasi). */
@@ -108,6 +117,13 @@ export interface State {
   self: SelfUpdate;
   /** Aplikasi yang menunggu restart Windows untuk menuntaskan install, update, atau uninstall. */
   restart: string[];
+  /** Ukuran folder aplikasi yang sudah dihitung, dengan kunci path (huruf kecil). */
+  sizes: Record<string, SizeInfo>;
+  sizeScan: { status: Status; done: number; total: number };
+  /** Filter drive di halaman Ruang disk ("all" = semua). */
+  storageDrive: string;
+  /** Paket buatan pengguna. */
+  customBundles: CustomBundle[];
 }
 
 export interface SelfUpdate {
@@ -136,6 +152,8 @@ interface Saved {
   lastChecked?: number;
   scannedOnce?: boolean;
   ghRecords?: Record<string, GhRecord>;
+  sizes?: Record<string, SizeInfo>;
+  customBundles?: CustomBundle[];
 }
 
 function load(): Saved {
@@ -157,6 +175,8 @@ function persist(s: State) {
       lastChecked: s.check.lastChecked,
       scannedOnce,
       ghRecords: s.gh.records,
+      sizes: s.sizes,
+      customBundles: s.customBundles,
       ...(s.mode === "demo" ? { installed: s.installed } : { records: s.records }),
     };
     localStorage.setItem(KEY, JSON.stringify(data));
@@ -173,6 +193,12 @@ const initialApps: Record<string, App> = Object.fromEntries([
   ...CATALOG.map((a) => [a.id, MODE === "native" ? { ...a, versions: [], sizeMB: 0, downloads: "" } : a]),
   ...Object.values(saved.ghRecords ?? {}).map((r) => [r.appId, appFromRecord(r)]),
 ]);
+// Aplikasi di paket buatan pengguna yang tidak ada di katalog (mis. diambil dari daftar terpasang).
+for (const b of saved.customBundles ?? []) {
+  for (const a of b.apps) {
+    if (!initialApps[a.id]) initialApps[a.id] = stubApp(a.id, a.name);
+  }
+}
 
 let state: State = {
   mode: MODE,
@@ -201,6 +227,10 @@ let state: State = {
   selectedUpdates: [],
   self: { status: "idle" },
   restart: [],
+  sizes: saved.sizes ?? {},
+  sizeScan: { status: "idle", done: 0, total: 0 },
+  storageDrive: "all",
+  customBundles: saved.customBundles ?? [],
 };
 
 gh.setToken(state.settings.githubToken);
@@ -317,19 +347,23 @@ function norm(s: string) {
  * lalu awalan yang cukup panjang.
  */
 export function matchLocation(name: string, locs: InstallLocation[]): string | undefined {
+  return matchEntry(name, locs)?.path;
+}
+
+export function matchEntry(name: string, locs: InstallLocation[]): InstallLocation | undefined {
   const n = norm(name);
   if (!n) return undefined;
   const exact = locs.find((l) => norm(l.name) === n);
-  if (exact) return exact.path;
+  if (exact) return exact;
   const k = nameKey(name);
   if (k.length < 3) return undefined;
   const keyed = locs.find((l) => nameKey(l.name) === k);
-  if (keyed) return keyed.path;
+  if (keyed) return keyed;
   if (k.length < 5) return undefined;
   return locs.find((l) => {
     const m = nameKey(l.name);
     return m.length >= 5 && (m.startsWith(k) || k.startsWith(m));
-  })?.path;
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -463,6 +497,16 @@ function appFromRepo(r: gh.GhRepo): App {
     source: "github",
     stars: r.stars,
     repoUrl: r.htmlUrl,
+  };
+}
+
+/** Aplikasi minimal dari ID dan nama saja (paket buatan pengguna yang disimpan). */
+function stubApp(id: string, name: string): App {
+  const ref = gh.parseGhAppId(id);
+  if (!ref) return appFromPackage({ id, name, version: "", available: "", source: "winget" });
+  return {
+    ...appFromPackage({ id, name, version: "", available: "", source: "github" }),
+    packageId: `${ref.owner}/${ref.repo}`, publisher: ref.owner, repoUrl: `https://github.com/${ref.owner}/${ref.repo}`,
   };
 }
 
@@ -795,6 +839,17 @@ export async function scanInstalled() {
   try {
     const pkgs = await winget.listInstalled();
     const locs = await system.installLocations().catch(() => [] as InstallLocation[]);
+    // Aplikasi GitHub yang sudah dihapus di luar Winsta (lewat Settings Windows atau folder dihapus).
+    const allRecs = Object.values(state.gh.records);
+    const byFolder = allRecs.filter((r) => r.path && !(REGISTERED_KINDS.includes(r.kind) && r.displayName));
+    const exists = byFolder.length ? await system.pathsExist(byFolder.map((r) => r.path)).catch(() => [] as boolean[]) : [];
+    const existMap = new Map(byFolder.map((r, i) => [r.appId, exists[i]]));
+    const regNames = [...pkgs.map((p) => p.name), ...locs.map((l) => l.name)];
+    const regPaths = locs.map((l) => l.path);
+    // Tanpa data registry, jangan menyimpulkan apa pun.
+    const gone = pkgs.length && locs.length
+      ? allRecs.filter((r) => githubGone(r, regNames, regPaths, existMap.get(r.appId)))
+      : [];
     const s = state;
     const installed: Record<string, Installed> = {};
     const unmanaged: Unmanaged[] = [];
@@ -802,7 +857,8 @@ export async function scanInstalled() {
     const records = { ...s.records };
     const ignored: string[] = [];
     // Aplikasi dari GitHub juga tercatat di Windows: tampilkan sekali saja, sebagai aplikasi GitHub.
-    const ghRecs = Object.values(s.gh.records);
+    const goneIds = new Set(gone.map((r) => r.appId));
+    const ghRecs = Object.values(s.gh.records).filter((r) => !goneIds.has(r.appId));
     // Satu ID bisa muncul beberapa kali bila beberapa versi terpasang berdampingan.
     const sideBySide = groupVersions(pkgs.filter((p) => p.source));
     const seen = new Set<string>();
@@ -819,7 +875,9 @@ export async function scanInstalled() {
           versions = all.map((x) => x.version);
         }
       }
-      const found = matchLocation(p.name, locs);
+      const entry = matchEntry(p.name, locs);
+      const found = entry?.path;
+      const estKB = entry?.sizeKb || undefined;
       if (p.source) {
         const rec = s.records[p.id];
         // Lokasi yang dicatat Windows adalah yang sebenarnya. Bila berbeda dari pilihan
@@ -838,23 +896,38 @@ export async function scanInstalled() {
           pinned: rec?.pinned ?? false,
           archive: [],
           versions,
+          estKB,
         };
       } else {
         const name = p.name.replace(/…$/, "").trim();
-        unmanaged.push({ id: p.id, name, publisher: "", version: p.version, glyph: glyphOf(name), hue: hueOf(p.id), path: found });
+        unmanaged.push({ id: p.id, name, publisher: "", version: p.version, glyph: glyphOf(name), hue: hueOf(p.id), path: found, estKB });
       }
     }
     unmanaged.sort((a, b) => a.name.localeCompare(b.name));
-    for (const rec of Object.values(s.gh.records)) installed[rec.appId] = installedFromRecord(rec);
+    for (const rec of ghRecs) installed[rec.appId] = installedFromRecord(rec);
     const first = !scannedOnce;
     scannedOnce = true;
-    setState({
-      apps: withPackages(s.apps, managed),
+    setState((cur) => ({
+      apps: withPackages(cur.apps, managed),
       installed,
       unmanaged,
       records,
       scan: { status: "done", at: Date.now() },
-    });
+      gh: goneIds.size
+        ? { ...cur.gh, records: Object.fromEntries(Object.entries(cur.gh.records).filter(([id]) => !goneIds.has(id))) }
+        : cur.gh,
+    }));
+    if (gone.length) {
+      toast({
+        tone: "info",
+        title: gone.length === 1
+          ? tx("{name} sudah tidak terpasang", { name: gone[0].displayName || gone[0].name })
+          : tx("{n} aplikasi GitHub sudah tidak terpasang", { n: gone.length }),
+        body: gone.length === 1
+          ? tx("Aplikasi ini dihapus di luar Winsta, jadi Winsta menghapusnya dari daftar.")
+          : tx("{names}. Aplikasinya dihapus di luar Winsta, jadi Winsta menghapusnya dari daftar.", { names: gone.map((r) => r.displayName || r.name).join(", ") }),
+      }, 9000);
+    }
     if (ignored.length) {
       toast({
         tone: "info",
@@ -873,6 +946,24 @@ export async function scanInstalled() {
   } catch (e) {
     setState({ scan: { status: "error", error: String(e) } });
   }
+}
+
+/** Jenis installer GitHub yang selalu tercatat di daftar aplikasi Windows. */
+const REGISTERED_KINDS = ["msi", "inno", "nsis"];
+
+/**
+ * Aplikasi GitHub dianggap sudah dihapus bila:
+ * - installernya selalu tercatat di Windows (MSI/Inno/NSIS) dan namanya tidak ada lagi di sana; atau
+ * - selain itu (portable, installer tak dikenal), foldernya sudah tidak ada.
+ * `exists` kosong berarti folder tidak bisa diperiksa: aplikasi tetap dianggap terpasang.
+ */
+export function githubGone(
+  rec: Pick<GhRecord, "kind" | "displayName" | "name" | "path">, regNames: string[], regPaths: string[], exists: boolean | undefined,
+): boolean {
+  const keys = [rec.displayName, rec.name].filter((n): n is string => !!n).map(nameKey).filter((k) => k.length >= 3);
+  const inRegistry = regNames.some((n) => keys.includes(nameKey(n))) || (!!rec.path && regPaths.some((p) => samePath(p, rec.path)));
+  if (REGISTERED_KINDS.includes(rec.kind) && rec.displayName) return !inRegistry;
+  return exists === false && !inRegistry;
 }
 
 /** Pasang modul resmi Microsoft.WinGet.Client, lalu baca ulang daftar aplikasi. */
@@ -952,8 +1043,9 @@ const PHASES: Record<TaskKind, string[]> = {
   update: ["Mengarsipkan versi lama", "Mengunduh", "Memverifikasi SHA-256", "Memasang"],
   rollback: ["Melepas kunci versi", "Menyiapkan installer", "Memasang versi lama", "Menyelesaikan"],
   uninstall: ["Menghapus aplikasi"],
+  move: ["Memeriksa versi di winget", "Menghapus dari lokasi lama", "Mengunduh installer", "Memasang di lokasi baru"],
 };
-const SPEED: Record<TaskKind, number> = { install: 3.2, update: 3, rollback: 3, uninstall: 7 };
+const SPEED: Record<TaskKind, number> = { install: 3.2, update: 3, rollback: 3, uninstall: 7, move: 2.6 };
 
 let taskSeq = 0;
 
@@ -1018,6 +1110,221 @@ export function uninstallApp(appId: string, dropArchive: boolean, interactive = 
 }
 
 // ---------------------------------------------------------------------------
+// Pindahkan aplikasi ke folder atau drive lain
+// ---------------------------------------------------------------------------
+/**
+ * Paket yang tidak boleh dipindah: Winsta sendiri (akan menghapus dirinya di tengah jalan),
+ * winget, dan runtime yang dipakai aplikasi lain.
+ */
+const NO_MOVE = [
+  /^savoreux\.winsta$/i,
+  /^microsoft\.(appinstaller|winget\.|vcredist\.|dotnet\.|windowsappruntime|ui\.xaml|edge$|edgewebview2runtime|vclibs)/i,
+];
+
+/** Alasan aplikasi tidak bisa dipindah, atau `undefined` bila bisa. */
+export function moveBlocker(s: State, appId: string): string | undefined {
+  const inst = s.installed[appId];
+  const app = s.apps[appId];
+  if (!inst || !app) return "Aplikasi ini tidak terpasang.";
+  if (NO_MOVE.some((r) => r.test(appId)) || /^winsta$/i.test(app.name)) return "Winsta, winget, dan runtime sistem tidak dipindah.";
+  if (/^microsoft\.visualstudio\./i.test(appId)) return "Visual Studio dipindah lewat Visual Studio Installer, bukan lewat winget.";
+  if (app.installer === "msix") return "Paket MSIX selalu dipasang Windows di lokasinya sendiri.";
+  if (app.source !== "winget" && app.source !== "github") return "Hanya aplikasi dari winget atau GitHub yang bisa dipindah.";
+  if (!inst.path) return "Lokasinya tidak dicatat installer, jadi tidak bisa dipindah dengan aman.";
+  if (inst.versions && inst.versions.length > 1) return "Beberapa versi terpasang berdampingan. Rapikan dulu lewat Rollback.";
+  if (activeTaskFor(s, appId)) return "Aplikasi ini sedang diproses di antrian.";
+  return undefined;
+}
+
+/** `version`: versi yang dipasang di lokasi baru (biasanya sama dengan yang terpasang sekarang). */
+export function moveApp(appId: string, opt: { path: string; version: string }) {
+  const inst = state.installed[appId];
+  if (!inst || moveBlocker(state, appId)) return;
+  enqueue({
+    kind: "move", appId, targetVersion: opt.version, fromVersion: inst.version, path: opt.path, fromPath: inst.path,
+    scope: inst.scope === "unknown" ? "auto" : inst.scope, uninstallFirst: true, pin: inst.pinned,
+  });
+}
+
+/** `child` sama dengan `parent` atau berada di dalamnya. */
+export function insidePath(child: string, parent: string): boolean {
+  const c = sizeKey(child);
+  const p = sizeKey(parent);
+  return c === p || c.startsWith(p + "\\");
+}
+
+/**
+ * Setelah pindah: bila folder lama masih ada (uninstaller sering meninggalkan log atau file
+ * buatan pengguna), tawarkan untuk menghapusnya. Data di AppData tidak disentuh.
+ */
+async function afterMove(t: Task) {
+  const from = t.fromPath;
+  const inst = state.installed[t.appId];
+  const app = state.apps[t.appId];
+  if (!from || !inst) return;
+  // Installer mengabaikan lokasi baru dan memasang lagi di folder lama: folder itu masih dipakai.
+  if (inst.path && samePath(inst.path, from)) return;
+  if (insidePath(inst.path || t.path, from)) return;
+  const name = app?.name ?? t.appId;
+  let items: Leftover[] = [];
+  try {
+    items = state.mode === "native"
+      ? (await invoke<Leftover[]>("find_leftovers", { name, publisher: app?.publisher ?? "", path: from }))
+        .filter((l) => l.kind === "install" && samePath(l.path, from))
+      : [{ path: expandPath(from), kind: "install" }];
+  } catch {
+    return;
+  }
+  if (!items.length) return;
+  setState({
+    cleanup: { appId: t.appId, name, publisher: app?.publisher ?? "", path: from, items, status: "ready", failed: [], reason: "move" },
+    dialogs: { leftovers: true },
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Paket siap pasang dan paket buatan pengguna
+// ---------------------------------------------------------------------------
+export function bundleById(s: State, id: string | undefined): Bundle | undefined {
+  if (!id) return undefined;
+  const built = BUNDLES.find((b) => b.id === id);
+  if (built) return built;
+  const c = s.customBundles.find((b) => b.id === id);
+  return c && { id: c.id, name: c.name, description: "Paket buatanmu", apps: c.apps.map((a) => a.id), custom: true };
+}
+
+/** Aplikasi yang bisa dimasukkan ke paket: katalog dan aplikasi winget yang terpasang (tanpa runtime). */
+export function bundleCandidates(s: State): App[] {
+  const out = new Map<string, App>();
+  for (const a of CATALOG) out.set(a.id, s.apps[a.id] ?? a);
+  for (const id of Object.keys(s.installed)) {
+    const a = s.apps[id];
+    if (a && (a.source === "winget" || a.source === "github") && !NO_MOVE.some((r) => r.test(id))) out.set(id, a);
+  }
+  return [...out.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** Simpan paket buatan pengguna. Mengembalikan ID-nya. */
+export function saveCustomBundle(b: { id?: string; name: string; apps: string[] }): string {
+  const id = b.id ?? `c${Date.now().toString(36)}`;
+  const apps = b.apps.map((appId) => ({
+    id: appId, name: state.apps[appId]?.name ?? appId, source: isGhId(appId) ? "github" as const : "winget" as const,
+  }));
+  setState((s) => {
+    const prev = s.customBundles.find((x) => x.id === id);
+    const next: CustomBundle = { id, name: b.name.trim(), apps, createdAt: prev?.createdAt ?? Date.now() };
+    return {
+      customBundles: prev ? s.customBundles.map((x) => (x.id === id ? next : x)) : [...s.customBundles, next],
+    };
+  });
+  return id;
+}
+
+/** Huruf kecil tanpa spasi dan tanda baca: "Film Craft" cocok dengan "FilmCraft". */
+export function compactName(s: string): string {
+  return s.toLowerCase().replace(/[\s._\-]+/g, "");
+}
+
+/**
+ * Cari aplikasi untuk paket buatan pengguna di winget dan GitHub, tanpa mengubah hasil
+ * pencarian di Jelajahi. Mengembalikan ID aplikasi (sudah ditambahkan ke daftar aplikasi).
+ */
+export async function searchForBundle(query: string): Promise<{ winget: string[]; github: string[] }> {
+  const q = query.trim();
+  if (q.length < 2) return { winget: [], github: [] };
+  const wingetPart = (async () => {
+    if (state.mode !== "native") {
+      const c = compactName(q);
+      return CATALOG.filter((a) => compactName(a.name).includes(c) || compactName(a.packageId).includes(c)).map((a) => a.id);
+    }
+    let pkgs = await winget.search(q).catch(() => [] as WingetPackage[]);
+    // winget mencocokkan potongan teks: "film craft" tidak menemukan "FilmCraft", jadi coba tanpa spasi.
+    if (!pkgs.length && /\s/.test(q)) pkgs = await winget.search(q.replace(/\s+/g, "")).catch(() => [] as WingetPackage[]);
+    pkgs = pkgs.filter((p) => p.source === "winget" || !p.source);
+    setState((s) => ({ apps: withPackages(s.apps, pkgs.map((p) => ({ ...p, source: "winget" }))) }));
+    return pkgs.map((p) => p.id);
+  })();
+  const githubPart = (async () => {
+    if (q.length < 3) return [] as string[];
+    const repos = await demoFallback(() => gh.searchRepos(q.replace(/\s+/g, "")), () => sampleSearch(q)).catch(() => [] as gh.GhRepo[]);
+    setState((s) => ({ apps: withRepos(s.apps, repos) }));
+    return repos.slice(0, 8).map((r) => gh.ghAppId(r.owner, r.name));
+  })();
+  const [w, g] = await Promise.all([wingetPart, githubPart]);
+  return { winget: w, github: g };
+}
+
+export function deleteCustomBundle(id: string) {
+  setState((s) => ({ customBundles: s.customBundles.filter((b) => b.id !== id) }));
+}
+
+// ---------------------------------------------------------------------------
+// Ukuran aplikasi (halaman Ruang disk)
+// ---------------------------------------------------------------------------
+export function sizeKey(path: string): string {
+  return expandPath(path).replace(/[\\/]+$/, "").toLowerCase();
+}
+
+/** Semua folder aplikasi yang diketahui: dari winget, GitHub, dan aplikasi di luar winget. */
+function knownPaths(s: State): string[] {
+  const out = new Map<string, string>();
+  for (const i of Object.values(s.installed)) if (i.path) out.set(sizeKey(i.path), i.path);
+  for (const u of s.unmanaged) if (u.path) out.set(sizeKey(u.path), u.path);
+  return [...out.values()];
+}
+
+/** Ukuran contoh yang stabil untuk mode demo. */
+function demoBytes(path: string): number {
+  const inst = Object.values(state.installed).find((i) => sizeKey(i.path) === sizeKey(path));
+  const mb = (inst && state.apps[inst.appId]?.sizeMB) || 80;
+  const h = parseInt(fakeSha(sizeKey(path)).slice(0, 6), 16) / 0xffffff;
+  return Math.round(mb * (2.2 + h * 2.5) * 1024 * 1024);
+}
+
+let measuring = false;
+
+/** Hitung ukuran folder aplikasi. Tanpa `force`, folder yang sudah dihitung dilewati. */
+export async function measureSizes(force = false) {
+  if (measuring) return;
+  const all = knownPaths(state);
+  const todo = force ? all : all.filter((p) => !state.sizes[sizeKey(p)]);
+  if (!todo.length) {
+    setState((s) => ({ sizeScan: { ...s.sizeScan, status: "done" } }));
+    return;
+  }
+  measuring = true;
+  setState({ sizeScan: { status: "loading", done: 0, total: todo.length } });
+  try {
+    const CHUNK = 6;
+    for (let i = 0; i < todo.length; i += CHUNK) {
+      const part = todo.slice(i, i + CHUNK);
+      const now = Date.now();
+      let got: { path: string; bytes: number | null; complete: boolean }[];
+      if (state.mode === "native") {
+        got = await system.folderSizes(part).catch(() => part.map((path) => ({ path, bytes: null, files: 0, complete: false })));
+      } else {
+        await new Promise((r) => setTimeout(r, 160));
+        got = part.map((path) => ({ path, bytes: demoBytes(path), complete: true }));
+      }
+      setState((s) => {
+        const sizes = { ...s.sizes };
+        for (const g of got) {
+          const k = sizeKey(g.path);
+          if (g.bytes === null) delete sizes[k];
+          else sizes[k] = { bytes: g.bytes, partial: !g.complete || undefined, at: now };
+        }
+        return { sizes, sizeScan: { ...s.sizeScan, done: Math.min(s.sizeScan.total, i + part.length) } };
+      });
+    }
+    setState((s) => ({ sizeScan: { ...s.sizeScan, status: "done" } }));
+  } catch {
+    setState((s) => ({ sizeScan: { ...s.sizeScan, status: "error" } }));
+  } finally {
+    measuring = false;
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Pembersihan sisa file setelah uninstall
 // ---------------------------------------------------------------------------
 interface Removed { appId: string; name: string; publisher: string; path: string; interactive: boolean }
@@ -1062,7 +1369,7 @@ async function afterUninstall(r: Removed) {
     return;
   }
   if (!items.length) return;
-  setState({ cleanup: { ...r, items, status: "ready", failed: [] }, dialogs: { leftovers: true } });
+  setState({ cleanup: { ...r, items, status: "ready", failed: [], reason: "uninstall" }, dialogs: { leftovers: true } });
 }
 
 export async function deleteLeftovers(paths: string[]) {
@@ -1093,7 +1400,7 @@ export function retryTask(id: string, patch: Partial<Task> = {}) {
   setState((s) => ({ tasks: s.tasks.filter((x) => x.id !== id) }));
   enqueue({
     kind: t.kind, appId: t.appId, targetVersion: t.targetVersion, fromVersion: t.fromVersion,
-    path: t.path, scope: t.scope, uninstallFirst: t.uninstallFirst, oldRemoved: t.oldRemoved, pin: t.pin,
+    path: t.path, fromPath: t.fromPath, scope: t.scope, uninstallFirst: t.uninstallFirst, oldRemoved: t.oldRemoved, pin: t.pin,
     fromArchive: t.fromArchive, dropArchive: t.dropArchive, interactive: t.interactive, ...patch,
   });
 }
@@ -1152,6 +1459,7 @@ async function runNativeQueue() {
   nativeRunning = true;
   let changed = false;
   const removed: Removed[] = [];
+  const moved: Task[] = [];
   try {
     for (;;) {
       const t = state.tasks.find((x) => x.status === "queued");
@@ -1163,6 +1471,7 @@ async function runNativeQueue() {
         await runWinget(t);
         finish(t, true);
         if (currentTask(t).restart) markRestart(app?.name ?? t.appId);
+        if (t.kind === "move") moved.push(currentTask(t));
         if (t.kind === "uninstall") {
           removed.push({
             appId: t.appId, name: rec?.displayName || app?.name || t.appId, publisher: app?.publisher ?? "",
@@ -1183,6 +1492,8 @@ async function runNativeQueue() {
     // Samakan daftar dengan keadaan Windows yang sebenarnya.
     await scanInstalled();
     for (const r of removed) await afterUninstall(r);
+    for (const m of moved) await afterMove(m);
+    if (moved.length) void measureSizes(true);
     if (state.check.status === "done") await checkUpdates();
   }
 }
@@ -1207,6 +1518,13 @@ async function runGithub(t: Task) {
   if (!asset) {
     patchTask(t.id, { phase: "Membaca rilis GitHub", progress: 3 });
     const list = await loadReleases(t.appId);
+    // Tanpa versi (mis. dari paket): pakai rilis terbaru yang punya file untuk Windows.
+    if (!t.targetVersion) {
+      const latest = list.find((r) => !r.prerelease && matchAsset(r.assets, rec)) ?? list.find((r) => matchAsset(r.assets, rec));
+      if (!latest) throw new Error("Repo ini belum punya rilis dengan file untuk Windows.");
+      t = { ...t, targetVersion: latest.version };
+      patchTask(t.id, { targetVersion: latest.version });
+    }
     const rel = list.find((r) => r.version === t.targetVersion);
     const a = rel && matchAsset(rel.assets, rec);
     if (!rel || !a) throw new Error(`Rilis ${t.targetVersion} tidak punya file untuk Windows.`);
@@ -1219,14 +1537,27 @@ async function runGithub(t: Task) {
     await invoke("gh_uninstall", { taskId: t.id, args: { kind: rec.kind, path: rec.path, displayName: rec.displayName, name } });
     patchTask(t.id, { oldRemoved: true });
   }
+  // Pindah: hapus dari folder lama (termasuk aplikasi portable), lalu pasang di folder baru.
+  if (t.kind === "move" && !currentTask(t).oldRemoved && rec) {
+    patchTask(t.id, { phase: tx("Menghapus dari {path}", { path: t.fromPath ?? rec.path }), progress: 8 });
+    await invoke("gh_uninstall", { taskId: t.id, args: { kind: rec.kind, path: rec.path, displayName: rec.displayName ?? null, name } });
+    patchTask(t.id, { oldRemoved: true });
+  }
   const ref = gh.parseGhAppId(t.appId)!;
-  const result = await invoke<GhInstallResult>("gh_install", {
-    taskId: t.id,
-    args: {
-      url: asset.url, fileName: asset.name, size: asset.size, digest: asset.digest ?? null,
-      location: t.path || null, name, repo: `${ref.owner}/${ref.repo}`, version: t.targetVersion,
-    },
-  });
+  if (t.kind === "move") patchTask(t.id, { phase: tx("Memasang di {path}", { path: t.path }), progress: 35 });
+  let result: GhInstallResult;
+  try {
+    result = await invoke<GhInstallResult>("gh_install", {
+      taskId: t.id,
+      args: {
+        url: asset.url, fileName: asset.name, size: asset.size, digest: asset.digest ?? null,
+        location: t.path || null, name, repo: `${ref.owner}/${ref.repo}`, version: t.targetVersion,
+      },
+    });
+  } catch (e) {
+    if (t.kind === "move" && currentTask(t).oldRemoved) throw new Error(movedButFailed(t, e));
+    throw e;
+  }
   patchTask(t.id, { ghResult: result });
 }
 
@@ -1276,7 +1607,48 @@ async function runWinget(t: Task) {
         await winget.setPinned(id, true);
       }
       return;
+    case "move": {
+      const name = state.apps[id]?.name ?? id;
+      if (!currentTask(t).oldRemoved) {
+        // Pastikan versi tujuan masih bisa diunduh SEBELUM menghapus apa pun.
+        patchTask(t.id, { phase: "Memeriksa versi di winget", progress: 3 });
+        let avail: string[];
+        try {
+          avail = await winget.versions(id);
+        } catch {
+          throw new Error(tx("Versi di repositori winget tidak bisa diperiksa, jadi {name} tidak diubah. Periksa koneksi internet, lalu coba lagi.", { name }));
+        }
+        if (!avail.includes(t.targetVersion)) {
+          throw new Error(tx("Versi {v} tidak ada di repositori winget, jadi {name} tidak diubah. Buka Pindahkan lagi dan pilih versi terbaru.", { v: t.targetVersion, name }));
+        }
+        patchTask(t.id, { phase: tx("Menghapus dari {path}", { path: t.fromPath ?? "" }), progress: 8 });
+        try {
+          await winget.uninstall(t.id, id, {});
+        } catch (e) {
+          if (!isNotInstalled(e)) throw e;
+        }
+        patchTask(t.id, { oldRemoved: true });
+      }
+      patchTask(t.id, { phase: tx("Memasang di {path}", { path: t.path }), progress: 35 });
+      await winget.setPinned(id, false).catch(() => {});
+      try {
+        await winget.install(t.id, { id, version: t.targetVersion, location, scope, force: true });
+      } catch (e) {
+        throw new Error(movedButFailed(t, e));
+      }
+      if (t.pin) {
+        patchTask(t.id, { phase: "Mengunci versi", progress: 98 });
+        await winget.setPinned(id, true).catch(() => {});
+      }
+      return;
+    }
   }
+}
+
+function movedButFailed(t: Task, e: unknown): string {
+  return tx("{name} sudah dihapus dari {from}, tapi gagal dipasang di {to}. {err}", {
+    name: state.apps[t.appId]?.name ?? t.appId, from: t.fromPath ?? "", to: t.path, err: tr(cleanError(e)),
+  });
 }
 
 /**
@@ -1510,6 +1882,14 @@ function finish(taskIn: Task, ok: boolean, error?: string) {
       text = `${name} dikembalikan ke ${target} (dari ${task.fromVersion})${task.pin ? " · versi dikunci" : ""}`;
       break;
     }
+    case "move": {
+      if (cur) installed[task.appId] = { ...cur, version: target, path: task.path, installedAt: now, pinned: !!task.pin };
+      // installedAt baru: pindai ulang memeriksa apakah installer benar-benar memakai folder baru.
+      records[task.appId] = { ...recordOf(state, task.appId), path: task.path, chosen: true, installedAt: now, version: target, pinned: !!task.pin };
+      text = `${name} dipindahkan ke ${task.path}`;
+      if (demo) window.setTimeout(() => { void afterMove(task); void measureSizes(true); }, 400);
+      break;
+    }
     case "uninstall": {
       delete installed[task.appId];
       delete records[task.appId];
@@ -1588,7 +1968,7 @@ export function retryAction(task: Task, error?: string): { label: string; run: (
   if (task.kind === "uninstall" && !task.interactive && !isGhId(task.appId)) {
     return { label: "Uninstall dengan jendela installer", run: () => retryTask(task.id, { interactive: true }) };
   }
-  if (task.kind === "rollback" && task.oldRemoved) {
+  if ((task.kind === "rollback" || task.kind === "move") && task.oldRemoved) {
     return { label: "Coba pasang lagi", run: () => retryTask(task.id) };
   }
   if (task.kind === "rollback" && task.uninstallFirst && !isGhId(task.appId) && !needsRestart(error ?? "")) {
@@ -1604,6 +1984,7 @@ export const KIND_VERB: Record<TaskKind, string> = {
   update: "Update",
   rollback: "Rollback",
   uninstall: "Uninstall",
+  move: "Pindah",
 };
 
 export const KIND_LABEL: Record<TaskKind, string> = {
@@ -1611,4 +1992,5 @@ export const KIND_LABEL: Record<TaskKind, string> = {
   update: "Update",
   rollback: "Rollback",
   uninstall: "Uninstall",
+  move: "Pindah",
 };

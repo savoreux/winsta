@@ -1,7 +1,7 @@
 import { Menu, MenuButton, MenuItem, MenuItems } from "@headlessui/react";
 import { useMemo } from "react";
 import {
-  LuChevronDown, LuEllipsis, LuEye, LuEyeOff, LuFolderOpen, LuLock, LuLockOpen, LuPackage, LuRefreshCw, LuRotateCcw,
+  LuChevronDown, LuEllipsis, LuEye, LuEyeOff, LuFolderInput, LuFolderOpen, LuLock, LuLockOpen, LuPackage, LuRefreshCw, LuRotateCcw,
   LuSparkles, LuTrash2, LuTriangleAlert,
 } from "react-icons/lu";
 import { ArchiveDots, Badge, Button, Empty, PageHeader, Skeleton } from "../components/ui";
@@ -11,7 +11,7 @@ import { isNative } from "../lib/native";
 import type { App, Installed as Inst } from "../lib/types";
 import { system } from "../lib/winget";
 import {
-  activeTaskFor, availableUpdates, canRollback, getApp, installWingetClient, openDialog, scanInstalled, setPinned,
+  activeTaskFor, availableUpdates, canRollback, getApp, installWingetClient, moveBlocker, openDialog, scanInstalled, setPinned,
   toast, updateApps, updateSettings, useStore,
 } from "../state/store";
 
@@ -209,6 +209,7 @@ function Row({ inst, app, keep, root, demo }: { inst: Inst; app: App; keep: numb
   // Belum ada hasil cek untuk aplikasi ini (cek pertama atau cek ulang setelah install/rollback).
   const checking = useStore((s) => s.check.status === "checking" || (s.mode === "native" && s.check.status === "idle"));
   const rollbackable = useStore((s) => canRollback(s, app.id));
+  const moveBlocked = useStore((s) => moveBlocker(s, app.id));
   const chosen = useStore((s) => (s.records[app.id]?.chosen ? s.records[app.id]?.path : undefined));
   const outsideRoot = (p: string) => !expandPath(p).toLowerCase().startsWith(expandPath(root).toLowerCase());
   // "Kustom" = folder yang dipilih sendiri saat install lewat Winsta, di luar folder default.
@@ -276,9 +277,16 @@ function Row({ inst, app, keep, root, demo }: { inst: Inst; app: App; keep: numb
           <MenuItems
             anchor={{ to: "bottom end", gap: 4 }}
             transition
-            className="z-40 w-52 rounded-xl border border-line bg-surface p-1.5 shadow-pop transition duration-100 focus:outline-none data-closed:scale-95 data-closed:opacity-0"
+            className="z-40 w-60 rounded-xl border border-line bg-surface p-1.5 shadow-pop transition duration-100 focus:outline-none data-closed:scale-95 data-closed:opacity-0"
           >
             <MenuRow icon={<LuFolderOpen />} label={t("Buka folder")} disabled={!inst.path} onClick={() => openFolder(inst.path)} />
+            <MenuRow
+              icon={<LuFolderInput />}
+              label={t("Pindahkan ke drive lain…")}
+              disabled={!!moveBlocked}
+              title={moveBlocked && t(moveBlocked)}
+              onClick={() => openDialog({ move: app.id })}
+            />
             {inst.pinned
               ? <MenuRow icon={<LuLockOpen />} label={t("Buka kunci versi")} onClick={() => void setPinned(app.id, false)} />
               : <MenuRow icon={<LuLock />} label={t("Kunci versi ini")} onClick={() => void setPinned(app.id, true)} />}
@@ -291,11 +299,12 @@ function Row({ inst, app, keep, root, demo }: { inst: Inst; app: App; keep: numb
   );
 }
 
-function MenuRow({ icon, label, onClick, danger, disabled }: { icon: React.ReactNode; label: string; onClick: () => void; danger?: boolean; disabled?: boolean }) {
+function MenuRow({ icon, label, onClick, danger, disabled, title }: { icon: React.ReactNode; label: string; onClick: () => void; danger?: boolean; disabled?: boolean; title?: string }) {
   return (
     <MenuItem disabled={disabled}>
       <button
         type="button"
+        title={title}
         onClick={onClick}
         className={cx(
           "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm data-disabled:opacity-40 data-focus:bg-surface-2 [&_svg]:size-4",

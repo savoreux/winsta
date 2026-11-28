@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { LuDownload, LuHistory, LuRefreshCw, LuRotateCcw, LuTrash2, LuX } from "react-icons/lu";
+import { LuDownload, LuFolderInput, LuHistory, LuRefreshCw, LuRotateCcw, LuTrash2, LuX } from "react-icons/lu";
 import { Button, Empty, PageHeader } from "../components/ui";
 import { cx, dayLabel, timeAgo } from "../lib/format";
 import { t, tr } from "../lib/i18n";
@@ -11,6 +11,7 @@ const KIND_STYLE: Record<TaskKind, { Icon: typeof LuDownload; cls: string }> = {
   update: { Icon: LuRefreshCw, cls: "bg-accent-soft text-accent" },
   rollback: { Icon: LuRotateCcw, cls: "bg-warning-soft text-warning" },
   uninstall: { Icon: LuTrash2, cls: "bg-surface-3 text-ink-2" },
+  move: { Icon: LuFolderInput, cls: "bg-accent-soft text-accent" },
 };
 
 export function History() {
@@ -40,7 +41,7 @@ export function History() {
     <div className="max-w-4xl">
       <PageHeader
         title={t("Riwayat aktivitas")}
-        sub={t("Jejak setiap install, update, rollback, dan uninstall, berguna saat melacak kapan sesuatu berubah.")}
+        sub={t("Jejak setiap install, update, rollback, pindah, dan uninstall, berguna saat melacak kapan sesuatu berubah.")}
         actions={
           log.length > 0 && (
             <Button
@@ -55,7 +56,7 @@ export function History() {
       />
 
       <div className="mb-6 flex flex-wrap gap-2">
-        {(["all", "install", "update", "rollback", "uninstall"] as const).map((k) => (
+        {(["all", "install", "update", "rollback", "uninstall", "move"] as const).map((k) => (
           <button
             key={k}
             type="button"
