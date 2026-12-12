@@ -1,5 +1,39 @@
 # Changelog
 
+## 0.3.0
+
+### Added
+- **Deep uninstall.** After an app's uninstaller finishes, Winsta scans the leftover folders and the registry and
+  shows them as a tree: the core folder, data & cache (AppData, ProgramData), shortcuts, and registry keys, each with
+  its size or number of values and subkeys. Expand a folder or key to see what's inside, untick anything you want
+  to keep, then choose:
+  - **Deep uninstall** deletes everything ticked, including cache, data, and registry keys.
+  - **Remove core folder only** deletes what's left in the app folder and keeps data, cache, shortcuts, and the
+    registry, so settings come back if you reinstall.
+  Registry keys are matched by the app's exact name, publisher, or install folder; system keys (Microsoft, Windows,
+  Classes, Policies and others) and generic names are never touched. Every key is exported to a `.reg` file in
+  `%LOCALAPPDATA%\Winsta\backup` before it is deleted, and `HKLM` keys are deleted only after you allow the
+  Windows admin prompt.
+- **Create a restore point before uninstalling.** A checkbox in the Uninstall dialog. If Windows can't make one
+  (System Protection is off, one was already made in the last 24 hours, or the admin prompt is declined), nothing
+  is removed and you can retry without a restore point.
+- **Uninstall apps installed outside Winsta.** Apps in "Other apps on this PC" now have an Uninstall button that runs
+  their own uninstaller and then offers the same deep uninstall.
+- **"New version" window.** When a newer Winsta is out, Winsta shows what changed in it when you open the app, with
+  **Update now**, **Remind me later** (asks again after 24 hours), and **Skip this version** (no more prompts for
+  that version; it's still in Settings → About).
+- **Ko-fi.** Support Winsta on Saweria or Ko-fi, from the title bar and from a new "Support Winsta" section in
+  Settings, which also has a Send feedback button.
+- After five finished tasks (any mix of installs, updates, rollbacks, uninstalls, and moves), a one-time message asks
+  if you'd like to support the project or send feedback. It only appears when the queue is idle, and never again after you close it.
+
+### Changed
+- winget and GitHub results now share install status. If PhotoCraft is installed from winget, the matching GitHub
+  repository (taken from the winget manifest's links, so forks with the same name aren't affected) shows
+  "Installed via winget" instead of "Install", and the other way round.
+- The Update button on the Updates page no longer repeats the version number; the new version is shown under the
+  app name.
+
 ## 0.2.0
 
 ### Added

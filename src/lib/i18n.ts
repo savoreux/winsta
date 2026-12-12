@@ -51,6 +51,7 @@ export function t(key: string, vars?: Record<string, string | number>): string {
  * dicocokkan lewat pola; sisanya lewat kamus biasa.
  */
 const PATTERNS: [RegExp, string][] = [
+  [/^Folder cadangan tidak bisa dibuat: (.*)$/s, "Couldn't create the backup folder: $1"],
   [/^winget gagal \(kode (0x[0-9A-F]+)\)\.$/i, "winget failed (code $1)."],
   [/^Installer selesai dengan kode (-?\d+)\.$/, "The installer finished with code $1."],
   [/^Unduhan gagal: (.*)$/s, "Download failed: $1"],

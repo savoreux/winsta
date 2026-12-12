@@ -3,8 +3,8 @@ import {
 } from "@headlessui/react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
-  LuArchive, LuCheck, LuChevronDown, LuCircleAlert, LuCircleCheck, LuCloudDownload, LuCopy, LuDownload,
-  LuFile, LuFolder, LuFolderInput, LuFolderOpen, LuPencil, LuGlobe, LuInfo, LuRotateCcw, LuTrash2, LuTriangleAlert, LuX,
+  LuArchive, LuCheck, LuChevronDown, LuChevronRight, LuDatabase, LuCircleAlert, LuCircleCheck, LuCloudDownload, LuCopy, LuDownload,
+  LuFile, LuFolder, LuFolderInput, LuFolderOpen, LuHeart, LuPencil, LuGlobe, LuInfo, LuRotateCcw, LuTrash2, LuTriangleAlert, LuX,
 } from "react-icons/lu";
 import type { Bundle } from "../data/bundles";
 import {
@@ -12,15 +12,20 @@ import {
 } from "../lib/format";
 import { locale, t, tr } from "../lib/i18n";
 import { pickFolder } from "../lib/native";
+import { openLink } from "../lib/support";
+import { WINSTA_VERSION } from "../lib/version";
 import type { App, ScopeChoice } from "../lib/types";
 import {
   bundleById, bundleCandidates, canRollback, compactName, getState, searchForBundle, closeDialogs, defaultInstallPath, deleteCustomBundle, deleteLeftovers, ensureVersions, getApp,
   insidePath, installApp, moveApp, moveBlocker, saveCustomBundle,
-  openDialog, rollbackApp, rollbackOptions, setState, sizeKey, toast, uninstallApp, useStore, versionsOf,
+  SUPPORT_AFTER, installSelfUpdate, remindSelfLater, skipSelfVersion,
+  openDialog, rollbackApp, rollbackOptions, setState, sizeKey, toast, uninstallApp, uninstallOutside, useStore, versionsOf,
 } from "../state/store";
 import { AppAction } from "./AppAction";
 import { ExternalLink } from "./ExternalLink";
 import { GhInstallBody } from "./GhInstall";
+import { ReleaseNotes } from "./ReleaseNotes";
+import { DonateButton, FeedbackButton } from "./Support";
 import { Badge, Button, Kbd, Segmented, Spinner } from "./ui";
 
 /** Simpan nilai terakhir agar isi dialog tetap terlihat selama animasi tutup. */
@@ -43,6 +48,7 @@ export function Dialogs() {
   const bundleData = bundleById(getState(), bundle);
   const bundleEdit = useSticky(d.bundleEdit);
   const cleanupId = useStore((s) => s.cleanup?.appId);
+  const cleanupReason = useStore((s) => s.cleanup?.reason);
   return (
     <>
       <Modal open={!!d.install} wide>
@@ -56,7 +62,9 @@ export function Dialogs() {
       <Modal open={!!d.move} wide>{move && getApp(move) && <MoveBody key={move} app={getApp(move)!} />}</Modal>
       <Modal open={!!d.bundle} wide>{bundleData && <BundleBody key={bundleData.id} bundle={bundleData} />}</Modal>
       <Modal open={!!d.bundleEdit} wide>{bundleEdit && <BundleEditBody key={bundleEdit} id={bundleEdit} />}</Modal>
-      <Modal open={!!d.leftovers}><LeftoversBody key={cleanupId} /></Modal>
+      <Modal open={!!d.selfUpdate} wide><SelfUpdateBody /></Modal>
+      <Modal open={!!d.support}><SupportBody /></Modal>
+      <Modal open={!!d.leftovers} wide>{cleanupReason === "uninstall" ? <DeepCleanBody key={cleanupId} /> : <LeftoversBody key={cleanupId} />}</Modal>
     </>
   );
 }
@@ -463,24 +471,40 @@ function UninstallBody({ app }: { app: App }) {
   const ghRec = useStore((s) => s.gh.records[app.id]);
   const [drop, setDrop] = useState(false);
   const [interactive, setInteractive] = useState(false);
-  if (!inst) return null;
+  const [restore, setRestore] = useState(false);
+  const outside = useStore((s) => (inst ? undefined : s.unmanaged.find((u) => u.id === app.id)));
+  if (!inst && !outside) return null;
+  const path = inst?.path ?? outside?.path ?? "";
+  const version = inst?.version ?? outside?.version ?? "";
+  const run = () => {
+    if (inst) uninstallApp(app.id, drop, interactive, restore);
+    else uninstallOutside(app.id, { interactive, restorePoint: restore });
+    closeDialogs();
+  };
   return (
     <>
-      <Header app={app} title={t("Uninstall {name}?", { name: app.name })} sub={t("Versi {v}", { v: inst.version })} />
+      <Header app={app} title={t("Uninstall {name}?", { name: app.name })} sub={[version && t("Versi {v}", { v: version }), outside && t("Dipasang di luar Winsta")].filter(Boolean).join(" · ")} />
       <div className="space-y-4 px-6 py-5 text-sm text-ink-2">
         <p>
           {ghRec?.kind.startsWith("portable")
             ? <>{t("Folder ini akan dihapus beserta isinya, termasuk shortcut di Start Menu. Simpan dulu file milikmu yang ada di folder itu:")} <span className="font-mono text-xs text-ink">{expandPath(inst.path)}</span></>
-            : inst.path
-            ? <>{t("Aplikasi akan dihapus dari:")} <span className="font-mono text-xs text-ink">{expandPath(inst.path)}</span></>
+            : path
+            ? <>{t("Aplikasi akan dihapus dari:")} <span className="font-mono text-xs text-ink">{expandPath(path)}</span></>
             : t("winget akan menjalankan uninstaller bawaan aplikasi ini.")}
         </p>
         {!ghRec?.kind.startsWith("portable") && (
           <p className="flex items-start gap-2 rounded-lg bg-surface-2 px-3 py-2 text-[13px]">
             <LuInfo className="mt-0.5 size-4 shrink-0 text-mute" aria-hidden />
-            {t("Setelah uninstaller selesai, Winsta memeriksa apakah aplikasinya benar-benar hilang, lalu menawarkan menghapus folder, data, dan shortcut yang tertinggal.")}
+            {t("Setelah uninstaller selesai, Winsta memindai folder dan registry, lalu menampilkan sisa yang ditemukan. Kamu yang memilih: deep uninstall, atau hapus folder intinya saja.")}
           </p>
         )}
+        <label className="flex items-start gap-2.5 text-ink">
+          <input type="checkbox" checked={restore} onChange={(e) => setRestore(e.target.checked)} className="mt-0.5 size-4 accent-[var(--w-accent)]" />
+          <span>
+            {t("Buat restore point dulu")}
+            <span className="block text-xs text-mute">{t("Titik pemulihan Windows sebelum apa pun dihapus. Windows akan meminta izin admin, dan hanya membuat satu restore point per 24 jam.")}</span>
+          </span>
+        </label>
         {!ghRec && (
           <label className="flex items-start gap-2.5 text-ink">
             <input type="checkbox" checked={interactive} onChange={(e) => setInteractive(e.target.checked)} className="mt-0.5 size-4 accent-[var(--w-accent)]" />
@@ -490,7 +514,7 @@ function UninstallBody({ app }: { app: App }) {
             </span>
           </label>
         )}
-        {inst.archive.length > 0 && (
+        {inst && inst.archive.length > 0 && (
           <label className="flex items-start gap-2.5 text-ink">
             <input type="checkbox" checked={drop} onChange={(e) => setDrop(e.target.checked)} className="mt-0.5 size-4 accent-[var(--w-accent)]" />
             <span>
@@ -502,7 +526,7 @@ function UninstallBody({ app }: { app: App }) {
       </div>
       <Footer>
         <Button variant="ghost" onClick={closeDialogs}>{t("Batal")}</Button>
-        <Button variant="danger" icon={<LuTrash2 className="size-4" aria-hidden />} onClick={() => { uninstallApp(app.id, drop, interactive); closeDialogs(); }}>
+        <Button variant="danger" icon={<LuTrash2 className="size-4" aria-hidden />} onClick={run}>
           {t("Uninstall")}
         </Button>
       </Footer>
@@ -1085,6 +1109,343 @@ function PickRow({ app, checked, installed, onToggle }: { app: App; checked: boo
         {app.source === "github" && <Badge>GitHub</Badge>}
         {installed && <Badge tone="success">{t("Terpasang")}</Badge>}
       </label>
+    </li>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Versi baru Winsta, dengan catatan rilisnya
+// ---------------------------------------------------------------------------
+function SelfUpdateBody() {
+  const u = useStore((s) => s.self);
+  const installing = u.status === "installing";
+  const date = u.publishedAt
+    ? new Date(u.publishedAt).toLocaleDateString(locale(), { day: "numeric", month: "long", year: "numeric" })
+    : "";
+  const update = () => {
+    if (u.asset) void installSelfUpdate();
+    else if (u.notesUrl) {
+      openLink(u.notesUrl, (title, body) => toast({ tone: "error", title, body }));
+      closeDialogs();
+    }
+  };
+  return (
+    <>
+      <div className="px-6 pt-6 pr-12">
+        <p className="text-[11px] font-semibold tracking-wider text-accent uppercase">{t("Versi baru")}</p>
+        <DialogTitle className="mt-1 font-display text-xl font-semibold text-ink">{t("Winsta {v} sudah tersedia", { v: u.latest ?? "" })}</DialogTitle>
+        <p className="mt-1 text-[13px] text-mute">
+          {[t("Kamu memakai versi {v}", { v: WINSTA_VERSION }), date && t("dirilis {date}", { date })].filter(Boolean).join(" · ")}
+        </p>
+      </div>
+      <div className="px-6 py-5">
+        <p className="mb-2 text-sm font-medium text-ink">{t("Yang berubah")}</p>
+        <div className="max-h-[42vh] overflow-y-auto rounded-xl border border-line bg-surface-2/40 px-4 py-3">
+          {u.notes?.trim()
+            ? <ReleaseNotes notes={u.notes} />
+            : <p className="text-[13px] text-mute">{t("Catatan rilis untuk versi ini belum ditulis.")}</p>}
+        </div>
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-xs text-mute">
+          <span aria-live="polite">
+            {installing
+              ? tr(u.progress ?? "Menyiapkan unduhan")
+              : u.error
+                ? <span className="text-error">{tr(u.error)}</span>
+                : u.asset
+                  ? t("Installer diunduh dari GitHub dan hash-nya dicek, lalu Winsta tertutup sebentar dan terbuka lagi.")
+                  : t("Rilis ini belum punya installer .msi, jadi halaman unduhannya dibuka di browser.")}
+          </span>
+          {u.notesUrl && <ExternalLink href={u.notesUrl} className="text-xs">{t("Lihat di GitHub")}</ExternalLink>}
+        </div>
+      </div>
+      <Footer left={<Button variant="ghost" disabled={installing} onClick={skipSelfVersion}>{t("Lewati versi ini")}</Button>}>
+        <Button variant="secondary" disabled={installing} onClick={remindSelfLater}>{t("Ingatkan nanti")}</Button>
+        <Button variant="primary" loading={installing} disabled={installing} onClick={update}>{t("Update sekarang")}</Button>
+      </Footer>
+    </>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Ajakan dukungan (sekali, setelah 5 tugas berhasil)
+// ---------------------------------------------------------------------------
+function SupportBody() {
+  return (
+    <>
+      <div className="px-6 pt-6 pr-12">
+        <span className="mb-4 grid size-11 place-items-center rounded-xl bg-orange-500/15 text-orange-500" aria-hidden>
+          <LuHeart className="size-5 fill-current" />
+        </span>
+        <DialogTitle className="font-display text-xl font-semibold text-balance text-ink">
+          {t("Winsta sudah menyelesaikan {n} tugas untukmu", { n: SUPPORT_AFTER })}
+        </DialogTitle>
+        <p className="mt-2 text-sm leading-relaxed text-ink-2">
+          {t("Terima kasih sudah memakai Winsta untuk install, update, rollback, uninstall, dan memindahkan aplikasi. Winsta gratis, open source, dan dikembangkan sendiri di waktu luang. Kalau Winsta menghemat waktumu, dukungan lewat Saweria atau Ko-fi membantu Winsta terus diperbarui.")}
+        </p>
+        <p className="mt-2 text-sm leading-relaxed text-ink-2">
+          {t("Menemukan bug atau punya ide fitur? Masukanmu sama berharganya.")}
+        </p>
+      </div>
+      <div className="flex flex-wrap gap-2 px-6 py-5">
+        <DonateButton site="saweria" label={t("Dukung lewat Saweria")} onOpen={closeDialogs} />
+        <DonateButton site="kofi" label={t("Dukung lewat Ko-fi")} onOpen={closeDialogs} />
+        <FeedbackButton onOpen={closeDialogs} />
+      </div>
+      <Footer left={<p className="text-xs text-mute">{t("Pesan ini hanya muncul sekali. Tombol dukungan tetap ada di Pengaturan.")}</p>}>
+        <Button variant="ghost" onClick={closeDialogs}>{t("Tutup")}</Button>
+      </Footer>
+    </>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Deep uninstall: sisa folder, data, shortcut, dan registry dalam bentuk pohon
+// ---------------------------------------------------------------------------
+const MB_BYTES = 1024 * 1024;
+
+/** HKEY_CURRENT_USER → HKCU, HKEY_LOCAL_MACHINE → HKLM. */
+function shortKey(k: string) {
+  return k.replace(/^HKEY_CURRENT_USER/i, "HKCU").replace(/^HKEY_LOCAL_MACHINE/i, "HKLM");
+}
+
+function bytesText(b: number) {
+  return b < MB_BYTES ? `${Math.max(1, Math.round(b / 1024))} KB` : formatSize(b / MB_BYTES);
+}
+
+type Group = { id: "install" | "data" | "shortcut" | "registry"; label: string; desc: string };
+const GROUPS: Group[] = [
+  { id: "install", label: "Folder inti", desc: "File program yang tertinggal di folder aplikasi" },
+  { id: "data", label: "Data & cache", desc: "Pengaturan, cache, log, dan data aplikasi di AppData/ProgramData" },
+  { id: "shortcut", label: "Shortcut", desc: "Start Menu dan desktop" },
+  { id: "registry", label: "Registry", desc: "Pengaturan dan entri aplikasi di Registry Editor" },
+];
+
+function DeepCleanBody() {
+  const c = useStore((s) => s.cleanup);
+  const [off, setOff] = useState<string[]>([]);
+  const [open, setOpen] = useState<string[]>([]);
+  if (!c) return null;
+  const busy = c.status === "deleting";
+  const toggle = (id: string) => setOff((o) => (o.includes(id) ? o.filter((x) => x !== id) : [...o, id]));
+  const flip = (id: string) => setOpen((o) => (o.includes(id) ? o.filter((x) => x !== id) : [...o, id]));
+  const files = (g: string) => c.items.filter((i) => i.kind === g);
+  const idsOf = (g: Group["id"]) => (g === "registry" ? c.reg.map((r) => r.key) : files(g).map((i) => i.path));
+  const sizeOf = (g: Group["id"]) => files(g).reduce((n, i) => n + (c.tree[i.path]?.bytes ?? 0), 0);
+  const groups = GROUPS.filter((g) => idsOf(g.id).length > 0);
+  const chosenFiles = c.items.filter((i) => !off.includes(i.path)).map((i) => i.path);
+  const hasCore = c.items.some((i) => i.kind === "install");
+  const failedKeys = c.failed.filter((f) => /^HKEY_/i.test(f.path)).length;
+  const failedFiles = c.failed.length - failedKeys;
+  const chosenCore = c.items.filter((i) => i.kind === "install" && !off.includes(i.path)).map((i) => i.path);
+  const chosenKeys = c.reg.filter((r) => !off.includes(r.key)).map((r) => r.key);
+  const totalChosen = chosenFiles.length + chosenKeys.length;
+  const treeLoading = c.items.some((i) => i.kind !== "shortcut" && !c.tree[i.path]);
+  const hasMachineKeys = chosenKeys.some((k) => /^HKEY_LOCAL_MACHINE/i.test(k));
+
+  const groupToggle = (g: Group["id"]) => {
+    const ids = idsOf(g);
+    const allOn = ids.every((id) => !off.includes(id));
+    setOff((o) => (allOn ? [...new Set([...o, ...ids])] : o.filter((x) => !ids.includes(x))));
+  };
+
+  return (
+    <>
+      <div className="px-6 pt-6 pr-12">
+        <DialogTitle className="font-display text-xl font-semibold text-ink">{t("Deep uninstall {name}", { name: c.name })}</DialogTitle>
+        <p className="mt-1 text-[13px] text-mute">
+          {t("Uninstaller sudah selesai. Winsta memindai folder dan registry, dan menemukan sisa berikut.")}
+        </p>
+      </div>
+      <div className="space-y-3 px-6 py-5">
+        <div className="flex flex-wrap gap-2 text-xs">
+          {groups.map((g) => {
+            const n = idsOf(g.id).length;
+            const size = g.id === "registry" || g.id === "shortcut" ? 0 : sizeOf(g.id);
+            return (
+              <span key={g.id} className="rounded-full border border-line bg-surface-2/60 px-2.5 py-1 text-ink-2">
+                <span className="font-medium text-ink">{t(g.label)}</span>
+                {" · "}
+                {g.id === "registry" ? t("{n} kunci", { n }) : size > 0 ? bytesText(size) : t("{n} item", { n })}
+              </span>
+            );
+          })}
+        </div>
+
+        <div className="max-h-[46vh] overflow-y-auto rounded-xl border border-line" role="tree" aria-label={t("Sisa {name}", { name: c.name })}>
+          {groups.map((g) => {
+            const ids = idsOf(g.id);
+            const on = ids.filter((id) => !off.includes(id)).length;
+            return (
+              <div key={g.id} role="group" className="border-b border-line-soft last:border-b-0">
+                <label className="flex cursor-pointer items-center gap-3 bg-surface-2/60 px-3.5 py-2">
+                  <input
+                    type="checkbox"
+                    checked={on === ids.length}
+                    ref={(el) => { if (el) el.indeterminate = on > 0 && on < ids.length; }}
+                    onChange={() => groupToggle(g.id)}
+                    disabled={busy}
+                    className="size-4 accent-[var(--w-accent)]"
+                  />
+                  {g.id === "registry" ? <LuDatabase className="size-4 text-mute" aria-hidden /> : g.id === "shortcut" ? <LuFile className="size-4 text-mute" aria-hidden /> : <LuFolder className="size-4 text-mute" aria-hidden />}
+                  <span className="min-w-0 flex-1">
+                    <span className="text-sm font-semibold text-ink">{t(g.label)}</span>
+                    <span className="block text-xs text-mute">{t(g.desc)}</span>
+                  </span>
+                  {g.id === "install" && <Badge tone="accent">{t("Dihapus di kedua pilihan")}</Badge>}
+                </label>
+                <ul>
+                  {g.id === "registry"
+                    ? c.reg.map((r) => (
+                      <TreeItem
+                        key={r.key}
+                        id={r.key}
+                        label={shortKey(r.key)}
+                        meta={t("{v} nilai · {s} subkunci", { v: r.values, s: r.subkeys })}
+                        icon={<LuDatabase className="size-3.5 text-mute" aria-hidden />}
+                        checked={!off.includes(r.key)}
+                        onCheck={() => toggle(r.key)}
+                        expanded={open.includes(r.key)}
+                        onExpand={r.subkeyNames.length ? () => flip(r.key) : undefined}
+                        disabled={busy}
+                        fail={c.failed.find((f) => f.path === r.key)?.reason}
+                      >
+                        {r.subkeyNames.map((n) => (
+                          <li key={n} className="flex items-center gap-2 py-1 pr-3.5 pl-[76px] text-xs text-ink-2">
+                            <LuDatabase className="size-3 text-mute" aria-hidden />
+                            <span className="truncate font-mono">{n}</span>
+                          </li>
+                        ))}
+                        {r.subkeys > r.subkeyNames.length && (
+                          <li className="py-1 pr-3.5 pl-[76px] text-xs text-mute">{t("+{n} lainnya", { n: r.subkeys - r.subkeyNames.length })}</li>
+                        )}
+                      </TreeItem>
+                    ))
+                    : files(g.id).map((i) => {
+                      const node = c.tree[i.path];
+                      return (
+                        <TreeItem
+                          key={i.path}
+                          id={i.path}
+                          label={i.path}
+                          meta={node ? `${bytesText(node.bytes)}${node.isDir ? ` · ${t("{n} file", { n: node.files })}` : ""}` : g.id === "shortcut" ? "" : treeLoading ? t("menghitung…") : ""}
+                          icon={g.id === "shortcut" ? <LuFile className="size-3.5 text-mute" aria-hidden /> : <LuFolder className="size-3.5 text-mute" aria-hidden />}
+                          checked={!off.includes(i.path)}
+                          onCheck={() => toggle(i.path)}
+                          expanded={open.includes(i.path)}
+                          onExpand={node?.children.length ? () => flip(i.path) : undefined}
+                          disabled={busy}
+                          fail={c.failed.find((f) => f.path === i.path)?.reason}
+                        >
+                          {node?.children.map((ch) => (
+                            <li key={ch.name} className="flex items-center gap-2 py-1 pr-3.5 pl-[76px] text-xs text-ink-2">
+                              {ch.isDir ? <LuFolder className="size-3 text-mute" aria-hidden /> : <LuFile className="size-3 text-mute" aria-hidden />}
+                              <span className="min-w-0 flex-1 truncate font-mono">{ch.name}</span>
+                              <span className="shrink-0 tabular-nums text-mute">{bytesText(ch.bytes)}</span>
+                            </li>
+                          ))}
+                          {node && node.more > 0 && <li className="py-1 pr-3.5 pl-[76px] text-xs text-mute">{t("+{n} lainnya", { n: node.more })}</li>}
+                        </TreeItem>
+                      );
+                    })}
+                </ul>
+              </div>
+            );
+          })}
+        </div>
+
+        <div className="space-y-1.5 text-xs text-mute">
+          {c.reg.length > 0 && (
+            <p className="flex items-start gap-2">
+              <LuInfo className="mt-px size-3.5 shrink-0" aria-hidden />
+              {t("Setiap kunci registry dicadangkan ke file .reg sebelum dihapus.")}
+              {hasMachineKeys && ` ${t("Kunci HKLM butuh izin admin, jadi Windows akan menanyakannya.")}`}
+            </p>
+          )}
+          <p className="flex items-start gap-2">
+            <LuTriangleAlert className="mt-px size-3.5 shrink-0 text-warning" aria-hidden />
+            {hasCore
+              ? t("File yang dihapus tidak masuk Recycle Bin. Pilih \"Hapus folder inti saja\" bila ingin menyimpan pengaturan dan data untuk dipasang lagi nanti.")
+              : t("File yang dihapus tidak masuk Recycle Bin. Hilangkan centang pada yang ingin kamu simpan.")}
+          </p>
+        </div>
+        {failedFiles > 0 && (
+          <p className="rounded-lg bg-error-soft px-3 py-2 text-[13px] text-error">
+            {t("{n} item tidak bisa dihapus. Tutup aplikasinya (cek juga ikon di system tray), lalu coba lagi.", { n: failedFiles })}
+          </p>
+        )}
+        {failedKeys > 0 && (
+          <p className="rounded-lg bg-error-soft px-3 py-2 text-[13px] text-error">
+            {t("{n} kunci registry belum terhapus karena butuh izin admin. Klik Deep uninstall lagi lalu izinkan di jendela Windows.", { n: failedKeys })}
+          </p>
+        )}
+      </div>
+      <Footer>
+        {hasCore ? (
+          <Button
+            variant="secondary"
+            disabled={busy || !chosenCore.length}
+            title={t("Hapus sisa di folder aplikasi. Data, cache, shortcut, dan registry tetap disimpan.")}
+            onClick={() => void deleteLeftovers(chosenCore)}
+          >
+            {t("Hapus folder inti saja")}
+          </Button>
+        ) : (
+          <Button
+            variant="secondary"
+            disabled={busy}
+            title={t("Uninstaller sudah menghapus folder intinya. Tutup untuk menyimpan data, cache, dan registry.")}
+            onClick={closeDialogs}
+          >
+            {c.status === "done" ? t("Tutup") : t("Tutup, simpan semuanya")}
+          </Button>
+        )}
+        <Button
+          variant="danger"
+          loading={busy}
+          disabled={busy || !totalChosen}
+          icon={<LuTrash2 className="size-4" aria-hidden />}
+          onClick={() => void deleteLeftovers(chosenFiles, chosenKeys)}
+        >
+          {t("Deep uninstall ({n})", { n: totalChosen })}
+        </Button>
+      </Footer>
+    </>
+  );
+}
+
+function TreeItem({ id, label, meta, icon, checked, onCheck, expanded, onExpand, disabled, fail, children }: {
+  id: string; label: string; meta: string; icon: React.ReactNode; checked: boolean; onCheck: () => void;
+  expanded: boolean; onExpand?: () => void; disabled: boolean; fail?: string; children?: React.ReactNode;
+}) {
+  return (
+    <li role="treeitem" aria-expanded={onExpand ? expanded : undefined} aria-selected={checked} className="border-t border-line-soft first:border-t-0">
+      <div className="flex items-start gap-2 py-2 pr-3.5 pl-3.5 hover:bg-surface-2/50">
+        <button
+          type="button"
+          onClick={onExpand}
+          disabled={!onExpand}
+          aria-label={expanded ? t("Tutup isi") : t("Lihat isi")}
+          className={cx("mt-0.5 flex size-5 shrink-0 items-center justify-center rounded text-mute", onExpand ? "hover:bg-surface-3 hover:text-ink" : "invisible")}
+        >
+          <LuChevronRight className={cx("size-3.5 transition-transform", expanded && "rotate-90")} aria-hidden />
+        </button>
+        <input
+          type="checkbox"
+          checked={checked}
+          onChange={onCheck}
+          disabled={disabled}
+          aria-label={label}
+          className="mt-1 size-4 shrink-0 accent-[var(--w-accent)]"
+          id={`tree-${id}`}
+        />
+        <span className="mt-0.5 shrink-0">{icon}</span>
+        <label htmlFor={`tree-${id}`} className="min-w-0 flex-1 cursor-pointer">
+          <span className="block font-mono text-xs break-all text-ink">{label}</span>
+          {fail && <span className="mt-0.5 block text-xs text-error">{tr(fail)}</span>}
+        </label>
+        {meta && <span className="mt-0.5 shrink-0 text-xs text-mute tabular-nums">{meta}</span>}
+      </div>
+      {expanded && <ul className="pb-1.5">{children}</ul>}
     </li>
   );
 }

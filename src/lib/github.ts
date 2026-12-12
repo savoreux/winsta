@@ -36,6 +36,8 @@ export interface GhRelease {
   publishedAt: string;
   prerelease: boolean;
   htmlUrl: string;
+  /** Catatan rilis (Markdown) yang ditulis pembuatnya; bisa kosong. */
+  notes: string;
   /** Hanya file untuk Windows, terbaik dulu. */
   assets: GhAsset[];
 }
@@ -202,7 +204,7 @@ type RawRepo = {
 type RawAsset = { name: string; size: number; browser_download_url: string; digest?: string | null };
 type RawRelease = {
   tag_name: string; name: string | null; published_at: string; prerelease: boolean; draft: boolean;
-  html_url: string; assets: RawAsset[];
+  html_url: string; assets: RawAsset[]; body?: string | null;
 };
 
 function mapRepo(r: RawRepo): GhRepo {
@@ -233,6 +235,7 @@ export function mapRelease(r: RawRelease, repo?: string): GhRelease {
     publishedAt: r.published_at,
     prerelease: r.prerelease,
     htmlUrl: r.html_url,
+    notes: r.body ?? "",
     assets,
   };
 }

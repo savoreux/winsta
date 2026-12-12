@@ -12,6 +12,7 @@
 <p align="center">
   <a href="https://github.com/savoreux"><img src="https://img.shields.io/badge/Developer-Savoreux-4F46E5?style=flat-square&logo=github" alt="Developer: Savoreux"></a>
   <a href="https://saweria.co/davidhandy"><img src="https://img.shields.io/badge/♥_Support_on-Saweria-F59E0B?style=flat-square&logo=buymeacoffee&logoColor=white" alt="Support on Saweria"></a>
+  <a href="https://ko-fi.com/savoreux"><img src="https://img.shields.io/badge/Support_on-Ko--fi-29ABE0?style=flat-square&logo=kofi&logoColor=white" alt="Support on Ko-fi"></a>
   <a href="https://github.com/savoreux/winsta/releases/latest"><img src="https://img.shields.io/github/v/release/savoreux/winsta?style=flat-square&label=Release" alt="Latest release"></a>
   <a href="https://github.com/savoreux/winsta/releases"><img src="https://img.shields.io/github/downloads/savoreux/winsta/total?style=flat-square&label=Downloads" alt="Downloads"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-green.svg?style=flat-square" alt="License: GPL-3.0"></a>
@@ -45,7 +46,7 @@
 | 🚚 | **Move apps to another drive** | Pick a drive and Winsta reinstalls the same version there, then offers to delete the old folder. Settings in AppData stay where they are. |
 | 📦 | **Ready-made and custom bundles** | New PC, Students, Gaming, Developers, Content creators, Privacy, or make your own from any apps: untick what you don't need, pick a drive, and install the rest in one go. |
 | 🐙 | **Install from GitHub** | Search GitHub or paste a repo address. Winsta picks the right Windows file (MSI, setup .exe, or portable .zip), checks its SHA-256 hash, and installs it. |
-| 🧹 | **Clean uninstall** | After the uninstaller finishes, Winsta checks the app is really gone, then offers to delete leftover folders, AppData, and shortcuts. |
+| 🧹 | **Deep uninstall** | After the uninstaller finishes, Winsta scans leftover folders and the registry and shows them as a tree. Delete everything (cache, data, registry keys) or only the core folder. Optional restore point first, `.reg` backups always. Works for apps installed outside Winsta too. |
 | 🔍 | **One search box** | Searches winget and GitHub on Discover, and filters the list on Installed, Updates, and History. |
 | 🛡️ | **Hash always checked** | winget verifies every installer against its manifest; GitHub downloads are checked against the hash GitHub records. |
 | 🌗 | **Light, dark, or follow Windows** | The theme switches instantly when Windows does. |
@@ -157,10 +158,14 @@ Winsta has **no analytics, no telemetry, no account**, and does not collect pers
 with Winsta stay installed.
 
 **When Winsta uninstalls an app**, it:
-1. runs the app's own uninstaller through winget (or deletes the folder, for portable GitHub apps);
-2. rescans Windows — if the app is still there, offers to run the uninstaller with its own window;
-3. lists leftover folders, AppData/ProgramData data, and shortcuts, and deletes only the ones you check.
-   System folders and shared folders are never touched.
+1. creates a Windows restore point first, if you tick the box (nothing is removed if Windows can't make one);
+2. runs the app's own uninstaller through winget (or deletes the folder, for portable GitHub apps);
+3. rescans Windows — if the app is still there, offers to run the uninstaller with its own window;
+4. shows leftover folders, AppData/ProgramData data, shortcuts, and registry keys as a tree. **Deep uninstall**
+   deletes everything you leave ticked; **Remove core folder only** keeps data, cache, and the registry.
+   System folders, shared folders, and system registry keys (Microsoft, Windows, Classes, Policies…) are never
+   touched. Registry keys are exported to `.reg` files in `%LOCALAPPDATA%\Winsta\backup` before they're deleted,
+   so you can restore one by double-clicking it.
 
 ## 🏗️ Under the Hood
 
@@ -199,9 +204,11 @@ You can still check that your download is genuine:
 
 ## 💖 Support This Project
 
-Winsta is free and always will be. If it saves you time, you can support development on Saweria:
+Winsta is free and always will be. If it saves you time, you can support development on Saweria (Indonesia) or
+Ko-fi (international):
 
 <a href="https://saweria.co/davidhandy"><img src="https://img.shields.io/badge/♥_Support_on-Saweria-F59E0B?style=for-the-badge&logo=buymeacoffee&logoColor=white" alt="Support on Saweria"></a>
+<a href="https://ko-fi.com/savoreux"><img src="https://img.shields.io/badge/Support_on-Ko--fi-29ABE0?style=for-the-badge&logo=kofi&logoColor=white" alt="Support on Ko-fi"></a>
 
 Found a bug or have an idea? [Open an issue](https://github.com/savoreux/winsta/issues). Please follow the
 [Code of Conduct](CODE_OF_CONDUCT.md).

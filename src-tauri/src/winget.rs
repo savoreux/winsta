@@ -726,6 +726,36 @@ pub fn versions(id: &str) -> Result<Vec<String>, String> {
     })
 }
 
+/// Repo GitHub yang disebut di manifest winget sebuah paket (homepage, URL installer, dll.),
+/// sebagai `owner/repo` huruf kecil. Tidak bergantung pada bahasa tampilan winget.
+pub fn github_repos(id: &str) -> Result<Vec<String>, String> {
+    Ok(github_repos_in(&query(&with_common(vec!["show", "--id", id, "--exact"]))?))
+}
+
+pub fn github_repos_in(lines: &[String]) -> Vec<String> {
+    let ok = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.';
+    let mut out: Vec<String> = Vec::new();
+    for line in lines {
+        let lower = line.to_lowercase();
+        let mut rest = lower.as_str();
+        while let Some(i) = rest.find("github.com/") {
+            rest = &rest[i + "github.com/".len()..];
+            let mut parts = rest.split('/');
+            let owner: String = parts.next().unwrap_or("").chars().take_while(|c| ok(*c)).collect();
+            let repo: String = parts.next().unwrap_or("").chars().take_while(|c| ok(*c)).collect();
+            let repo = repo.trim_end_matches('.').trim_end_matches(".git").to_string();
+            if owner.is_empty() || repo.is_empty() || repo == "winget-pkgs" || owner == "user-attachments" {
+                continue;
+            }
+            let full = format!("{owner}/{repo}");
+            if !out.contains(&full) {
+                out.push(full);
+            }
+        }
+    }
+    out
+}
+
 pub fn install(o: &InstallOpts, on_line: &mut dyn FnMut(&str)) -> Result<(), String> {
     let location = o.location.as_deref().map(expand_env);
     // ID terpotong dari hasil cari CLI: cocokkan sebagai awalan, tanpa --exact.
@@ -819,6 +849,20 @@ pub fn pin_remove(id: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn github_repos_from_manifest_lines() {
+        let lines: Vec<String> = [
+            "Found PhotoCraft [ArtCraft.PhotoCraft]",
+            "Publisher Url: https://github.com/storytold",
+            "Homepage: https://github.com/StoryTold/PhotoCraft",
+            "  Installer Url: https://github.com/storytold/photocraft/releases/download/v0.6.0/PhotoCraft_0.6.0_x64-setup.exe",
+            "Beranda: https://github.com/storytold/photocraft.git.",
+            "Manifest: https://github.com/microsoft/winget-pkgs/tree/master/manifests/a",
+        ].iter().map(|s| s.to_string()).collect();
+        assert_eq!(github_repos_in(&lines), vec!["storytold/photocraft".to_string()]);
+        assert!(github_repos_in(&["Homepage: https://example.com".to_string()]).is_empty());
+    }
 
     fn lines(s: &str) -> Vec<String> {
         s.split('\n').map(render_line).collect()

@@ -157,6 +157,10 @@ export interface Task {
   dropArchive?: boolean;
   /** Uninstall: tampilkan jendela uninstaller (untuk uninstaller yang menolak mode diam). */
   interactive?: boolean;
+  /** Uninstall: buat restore point Windows sebelum menghapus. */
+  restorePoint?: boolean;
+  /** Restore point untuk tugas ini sudah dibuat (tidak dibuat lagi saat dicoba ulang). */
+  restoreDone?: boolean;
   /** Output winget untuk tugas ini (mode native). */
   log?: string[];
   /** Sumber GitHub: file rilis yang akan dipasang (diisi saat dijalankan bila kosong). */

@@ -7,8 +7,9 @@ import { pickFolder } from "../lib/native";
 import { useSystemDark } from "../lib/theme";
 import { WINSTA_VERSION } from "../lib/version";
 import type { ThemePref } from "../lib/types";
-import { checkSelfUpdate, installSelfUpdate, installWingetClient, resetDemo, scanInstalled, setGithubToken, toast, updateSettings, useStore } from "../state/store";
+import { checkSelfUpdate, installSelfUpdate, installWingetClient, openDialog, resetDemo, scanInstalled, setGithubToken, toast, updateSettings, useStore } from "../state/store";
 import { ExternalLink } from "../components/ExternalLink";
+import { DonateButton, FeedbackButton } from "../components/Support";
 
 export function Settings() {
   const s = useStore((st) => st.settings);
@@ -186,6 +187,22 @@ export function Settings() {
           </>
         )}
       </Section>
+
+      <Section title="Dukung Winsta">
+        <div className="p-5">
+          <p className="font-medium text-ink">{t("Winsta gratis dan open source")}</p>
+          <p className="mt-0.5 max-w-[62ch] text-sm text-mute">
+            {t("Dikembangkan sendiri di waktu luang. Kalau Winsta membantumu, dukungan lewat Saweria (Indonesia) atau Ko-fi (internasional) membantu Winsta terus diperbarui.")}
+          </p>
+          <div className="mt-4 flex flex-wrap gap-2">
+            <DonateButton site="saweria" label={t("Donasi lewat Saweria")} />
+            <DonateButton site="kofi" label={t("Donasi lewat Ko-fi")} />
+          </div>
+        </div>
+        <Row title="Kirim masukan" desc="Laporkan bug atau usulkan fitur lewat GitHub, boleh dalam bahasa Indonesia.">
+          <FeedbackButton />
+        </Row>
+      </Section>
     </div>
   );
 }
@@ -210,7 +227,7 @@ function SelfUpdateRow() {
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-4">
-          {u.notesUrl && <ExternalLink href={u.notesUrl} className="text-sm">{t("Catatan rilis")}</ExternalLink>}
+          {!installing && <Button variant="ghost" onClick={() => openDialog({ selfUpdate: true })}>{t("Lihat yang berubah")}</Button>}
           {u.asset
             ? <Button variant="primary" loading={installing} disabled={installing} onClick={() => void installSelfUpdate()}>{t("Update ke {v}", { v: u.latest ?? "" })}</Button>
             : u.notesUrl && <ExternalLink href={u.notesUrl} className="text-sm">{t("Unduh dari GitHub")}</ExternalLink>}

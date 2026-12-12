@@ -11,7 +11,7 @@ import { isNative } from "../lib/native";
 import type { App, Installed as Inst } from "../lib/types";
 import { system } from "../lib/winget";
 import {
-  activeTaskFor, availableUpdates, canRollback, getApp, installWingetClient, moveBlocker, openDialog, scanInstalled, setPinned,
+  activeTaskFor, adoptOutside, availableUpdates, canRollback, getApp, installWingetClient, moveBlocker, openDialog, scanInstalled, setPinned,
   toast, updateApps, updateSettings, useStore,
 } from "../state/store";
 
@@ -166,9 +166,7 @@ export function Installed() {
                     <PathCell path={u.path ?? ""} />
                     <span className="text-xs text-mute">—</span>
                     <span className="text-xs text-mute">{t("Dipasang di luar Winsta")}</span>
-                    <span className="w-[136px] text-right text-xs text-mute" title={t("Aplikasi ini tidak berasal dari winget, jadi tidak bisa di-update atau di-rollback dari sini.")}>
-                      {t("Tidak tersedia")}
-                    </span>
+                    <OutsideUninstall id={u.id} name={u.name} />
                   </li>
                 ))}
               </ul>
@@ -315,5 +313,33 @@ function MenuRow({ icon, label, onClick, danger, disabled, title }: { icon: Reac
         {label}
       </button>
     </MenuItem>
+  );
+}
+
+/** Uninstall untuk aplikasi di luar Winsta: lewat uninstaller-nya, lalu deep uninstall. */
+function OutsideUninstall({ id, name }: { id: string; name: string }) {
+  const task = useStore((s) => activeTaskFor(s, id));
+  if (task) {
+    return (
+      <span className="w-[136px] text-right text-[13px] font-medium text-accent tabular-nums">
+        {task.status === "queued" ? t("Dalam antrian") : `${t("Menghapus")} ${Math.round(task.progress)}%`}
+      </span>
+    );
+  }
+  return (
+    <span className="flex w-[136px] justify-end">
+      <Button
+        size="sm"
+        variant="ghost"
+        icon={<LuTrash2 className="size-3.5" aria-hidden />}
+        title={t("Jalankan uninstaller {name}, lalu bersihkan sisa folder dan registry. Update dan rollback tidak tersedia untuk aplikasi di luar winget.", { name })}
+        onClick={() => {
+          adoptOutside(id);
+          openDialog({ uninstall: id });
+        }}
+      >
+        {t("Uninstall")}
+      </Button>
+    </span>
   );
 }

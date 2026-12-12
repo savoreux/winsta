@@ -155,8 +155,14 @@ function UpdateRow({ u, keep, checked }: { u: UpdateInfo; keep: number; checked:
       {task ? (
         <span className="text-[13px] font-medium text-accent">{t(task.status === "queued" ? "Dalam antrian" : "Sedang berjalan")}</span>
       ) : (
-        <Button size="sm" variant="accent" icon={<LuRefreshCw className="size-3.5" aria-hidden />} onClick={() => updateApps([u.app.id])}>
-          {t("Update ke {v}", { v: u.latest })}
+        <Button
+          size="sm"
+          variant="accent"
+          icon={<LuRefreshCw className="size-3.5" aria-hidden />}
+          aria-label={t("Update {name} ke {v}", { name: u.app.name, v: u.latest })}
+          onClick={() => updateApps([u.app.id])}
+        >
+          {t("Update")}
         </Button>
       )}
     </li>

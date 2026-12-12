@@ -18,11 +18,13 @@ pub struct InstallLocation {
     pub path: String,
     /// EstimatedSize di registry (KB), 0 bila tidak dicatat installer. Hanya perkiraan.
     pub size_kb: u64,
+    /// Penerbit (Publisher) di registry, kosong bila tidak dicatat.
+    pub publisher: String,
 }
 
 const DRIVES_PS: &str = r#"[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-CimInstance Win32_LogicalDisk -Filter "DriveType=2 or DriveType=3" | ForEach-Object { "$($_.DeviceID)`t$($_.VolumeName)`t$($_.FreeSpace)`t$($_.Size)" }"#;
 
-const LOCATIONS_PS: &str = r#"[Console]::OutputEncoding=[Text.Encoding]::UTF8; $p='HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*','HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*'; Get-ItemProperty -Path $p -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName } | ForEach-Object { "$($_.DisplayName)`t$($_.InstallLocation)`t$($_.DisplayIcon)`t$($_.UninstallString)`t$($_.EstimatedSize)" }"#;
+const LOCATIONS_PS: &str = r#"[Console]::OutputEncoding=[Text.Encoding]::UTF8; $p='HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*','HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*'; Get-ItemProperty -Path $p -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName } | ForEach-Object { "$($_.DisplayName)`t$($_.InstallLocation)`t$($_.DisplayIcon)`t$($_.UninstallString)`t$($_.EstimatedSize)`t$($_.Publisher)" }"#;
 
 fn powershell(script: &str) -> Result<String, String> {
     powershell_env(script, &[])
@@ -139,8 +141,9 @@ pub fn parse_locations(text: &str) -> Vec<InstallLocation> {
             let icon = f.next().unwrap_or("");
             let uninstall = f.next().unwrap_or("");
             let size_kb = f.next().and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(0);
+            let publisher = f.next().unwrap_or("").trim().to_string();
             let path = derive_location(install, icon, uninstall)?;
-            (!name.is_empty()).then_some(InstallLocation { name, path, size_kb })
+            (!name.is_empty()).then_some(InstallLocation { name, path, size_kb, publisher })
         })
         .collect();
     out.sort_by(|a, b| a.name.cmp(&b.name));
@@ -303,10 +306,10 @@ PKG\tTheDocumentFoundation.LibreOffice\tLibreOffice 25.8.3.2\t25.8.3.2\t\twinget
 
     #[test]
     fn parses_locations_and_cleans_paths() {
-        let t = "Audacity 3.7.5\tC:\\Program Files\\Audacity\\\t\t\t104857\r\nNotepad++ (64-bit x64)\t\"C:\\Program Files\\Notepad++\"\t\t\r\nBroken\t\t\t\r\nAudacity 3.7.5\tC:\\Program Files\\Audacity\t\t\r\n";
+        let t = "Audacity 3.7.5\tC:\\Program Files\\Audacity\\\t\t\t104857\tMuse Group\r\nNotepad++ (64-bit x64)\t\"C:\\Program Files\\Notepad++\"\t\t\r\nBroken\t\t\t\r\nAudacity 3.7.5\tC:\\Program Files\\Audacity\t\t\r\n";
         let l = parse_locations(t);
         assert_eq!(l.len(), 2);
-        assert_eq!(l[0], InstallLocation { name: "Audacity 3.7.5".into(), path: "C:\\Program Files\\Audacity".into(), size_kb: 104857 });
+        assert_eq!(l[0], InstallLocation { name: "Audacity 3.7.5".into(), path: "C:\\Program Files\\Audacity".into(), size_kb: 104857, publisher: "Muse Group".into() });
         assert_eq!(l[1].size_kb, 0, "tanpa EstimatedSize");
         assert_eq!(l[1].path, "C:\\Program Files\\Notepad++");
     }

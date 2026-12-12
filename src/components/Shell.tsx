@@ -2,45 +2,21 @@ import { Menu, MenuButton, MenuItem, MenuItems, Popover, PopoverButton, PopoverP
 import { useEffect, useRef, useState } from "react";
 import {
   LuChartPie, LuCheck, LuCircleAlert, LuCircleCheck, LuCompass, LuHardDrive, LuHistory, LuInfo, LuListChecks,
-  LuHeart, LuMinus, LuMonitor, LuMoon, LuPackage, LuRefreshCw, LuSearch, LuSettings, LuSquare,
+  LuMinus, LuMonitor, LuMoon, LuPackage, LuRefreshCw, LuSearch, LuSettings, LuSquare,
   LuRotateCw, LuSun, LuX,
 } from "react-icons/lu";
 import { CATEGORIES } from "../data/catalog";
 import { cx, dec, timeAgo } from "../lib/format";
 import { t, t as tt, tr } from "../lib/i18n";
-import { isNative, windowControls } from "../lib/native";
-import { system } from "../lib/winget";
+import { windowControls } from "../lib/native";
 import { resolveTheme, useSystemDark } from "../lib/theme";
 import type { Task, ThemePref, View } from "../lib/types";
 import {
-  KIND_LABEL, cancelTask, clearFinished, dismissRestart, dismissToast, getApp, go, retryAction, retryTask, setState, toast,
+  KIND_LABEL, cancelTask, clearFinished, dismissRestart, dismissToast, getApp, go, retryAction, retryTask, setState,
   updateSettings, updatesToRun, useStore,
 } from "../state/store";
 import { Button, Kbd, Progress, Spinner } from "./ui";
-
-export const SAWERIA_URL = "https://saweria.co/davidhandy";
-
-/** Tombol dukungan di title bar. */
-function SupportButton() {
-  return (
-    <a
-      href={SAWERIA_URL}
-      target="_blank"
-      rel="noopener noreferrer"
-      onClick={(e) => {
-        if (isNative()) {
-          e.preventDefault();
-          system.openUrl(SAWERIA_URL).catch(() => toast({ tone: "error", title: t("Browser tidak bisa dibuka"), body: SAWERIA_URL }));
-        }
-      }}
-      className="inline-flex h-7 items-center gap-1.5 rounded-md bg-orange-500 px-2.5 text-xs font-semibold text-orange-950 shadow-card transition-colors hover:bg-orange-400 focus-visible:outline-orange-500"
-    >
-      <LuHeart className="size-3.5 fill-white/90" aria-hidden />
-      <span className="hidden sm:inline">Support on Saweria</span>
-      <span className="sm:hidden">Saweria</span>
-    </a>
-  );
-}
+import { TitleBarSupport } from "./Support";
 
 // ---------------------------------------------------------------------------
 // Title bar
@@ -105,7 +81,7 @@ export function TitleBar() {
         <span className="text-[13px] font-semibold text-ink">Winsta</span>
       </span>
       <span data-tauri-drag-region className="flex-1 self-stretch" />
-      <SupportButton />
+      <TitleBarSupport />
       <ThemeMenu />
       <div className="flex h-full">
         <WinButton label={t("Minimalkan")} onClick={windowControls.minimize}><LuMinus className="size-4" /></WinButton>

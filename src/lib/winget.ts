@@ -25,6 +25,26 @@ export interface InstallLocation {
   path: string;
   /** EstimatedSize di registry (KB), 0 bila tidak dicatat. */
   sizeKb?: number;
+  publisher?: string;
+}
+
+/** Kunci registry yang tertinggal setelah uninstall. */
+export interface RegLeftover {
+  key: string;
+  /** "app" (Software\...), "uninstall" (entri uninstall), "apppath". */
+  kind: string;
+  values: number;
+  subkeys: number;
+  subkeyNames: string[];
+}
+
+export interface TreeNode {
+  path: string;
+  isDir: boolean;
+  bytes: number;
+  files: number;
+  children: { name: string; isDir: boolean; bytes: number }[];
+  more: number;
 }
 
 export interface FolderSize {
@@ -41,6 +61,8 @@ export const winget = {
   listInstalled: () => invoke<WingetPackage[]>("winget_list"),
   listUpgrades: () => invoke<WingetPackage[]>("winget_upgrades"),
   versions: (id: string) => invoke<string[]>("winget_versions", { id }),
+  /** Repo GitHub (owner/repo) yang disebut di manifest paket. */
+  githubRepos: (id: string) => invoke<string[]>("winget_github_repos", { id }),
   install: (taskId: string, args: InstallArgs) => invoke<void>("winget_install", { taskId, args }),
   upgrade: (taskId: string, id: string) => invoke<void>("winget_upgrade", { taskId, id }),
   /**
@@ -67,6 +89,12 @@ export const system = {
   /** Hitung ukuran folder (hanya membaca, tanpa mengikuti link). */
   folderSizes: (paths: string[]) => invoke<FolderSize[]>("folder_sizes", { paths }),
   pathsExist: (paths: string[]) => invoke<boolean[]>("paths_exist", { paths }),
+  findRegistry: (name: string, publisher: string, path: string) => invoke<RegLeftover[]>("find_registry_leftovers", { name, publisher, path }),
+  deleteRegistry: (keys: string[], name: string, publisher: string, path: string) =>
+    invoke<{ failed: { path: string; reason: string }[]; backup: string }>("delete_registry_leftovers", { keys, name, publisher, path }),
+  /** "created", "limited", "disabled", "canceled" atau "error: …". Windows meminta izin admin. */
+  restorePoint: (description: string) => invoke<string>("create_restore_point", { description }),
+  leftoverTree: (paths: string[]) => invoke<TreeNode[]>("leftover_tree", { paths }),
   localAppData: () => invoke<string>("local_app_data"),
   openPath: (path: string) => invoke<void>("open_path", { path }),
   openUrl: (url: string) => invoke<void>("open_url", { url }),

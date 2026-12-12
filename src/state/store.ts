@@ -16,7 +16,7 @@ import type {
 import * as gh from "../lib/github";
 import { invoke } from "../lib/native";
 import { sampleRepo, sampleSearch } from "../data/githubSample";
-import { WINGET_LOG_EVENT, system, winget, type InstallLocation, type WingetPackage } from "../lib/winget";
+import { WINGET_LOG_EVENT, system, winget, type InstallLocation, type RegLeftover, type TreeNode, type WingetPackage } from "../lib/winget";
 
 export type Mode = "demo" | "native";
 
@@ -41,6 +41,10 @@ export interface Dialogs {
   bundle?: string;
   /** Buat ("new") atau ubah paket buatan pengguna. */
   bundleEdit?: string;
+  /** Versi baru Winsta, dengan catatan rilisnya. */
+  selfUpdate?: boolean;
+  /** Ajakan dukungan, sekali setelah 5 aplikasi terpasang. */
+  support?: boolean;
 }
 
 export interface Leftover {
@@ -60,6 +64,12 @@ export interface Cleanup {
   failed: { path: string; reason: string }[];
   /** "move": folder lama setelah aplikasi dipindahkan (bukan sisa uninstall). */
   reason?: "uninstall" | "move";
+  /** Kunci registry yang tertinggal (deep uninstall). */
+  reg: RegLeftover[];
+  /** Isi tiap folder sisa, dimuat setelah dialog terbuka. */
+  tree: Record<string, TreeNode>;
+  /** Folder cadangan .reg setelah kunci registry dihapus. */
+  backup?: string;
 }
 
 /** Yang diingat Winsta tentang aplikasi yang ia pasang (winget tidak mencatat lokasi). */
@@ -124,12 +134,17 @@ export interface State {
   storageDrive: string;
   /** Paket buatan pengguna. */
   customBundles: CustomBundle[];
+  /** Repo GitHub yang disebut manifest tiap paket winget (owner/repo, huruf kecil). */
+  ghLinks: Record<string, string[]>;
 }
 
 export interface SelfUpdate {
   status: "idle" | "checking" | "current" | "available" | "installing" | "error";
   latest?: string;
   notesUrl?: string;
+  /** Catatan rilis (Markdown) versi terbaru. */
+  notes?: string;
+  publishedAt?: string;
   /** File MSI rilis terbaru; kosong bila rilisnya tidak punya MSI. */
   asset?: { url: string; size: number; digest?: string };
   checkedAt?: number;
@@ -154,6 +169,7 @@ interface Saved {
   ghRecords?: Record<string, GhRecord>;
   sizes?: Record<string, SizeInfo>;
   customBundles?: CustomBundle[];
+  ghLinks?: Record<string, string[]>;
 }
 
 function load(): Saved {
@@ -177,6 +193,7 @@ function persist(s: State) {
       ghRecords: s.gh.records,
       sizes: s.sizes,
       customBundles: s.customBundles,
+      ghLinks: s.ghLinks,
       ...(s.mode === "demo" ? { installed: s.installed } : { records: s.records }),
     };
     localStorage.setItem(KEY, JSON.stringify(data));
@@ -231,6 +248,7 @@ let state: State = {
   sizeScan: { status: "idle", done: 0, total: 0 },
   storageDrive: "all",
   customBundles: saved.customBundles ?? [],
+  ghLinks: saved.ghLinks ?? {},
 };
 
 gh.setToken(state.settings.githubToken);
@@ -569,10 +587,74 @@ export async function searchGithub(query: string) {
       apps: withRepos(s.apps, repos),
       gh: { ...s.gh, search: { query: q, status: "done", ids: repos.map((r) => gh.ghAppId(r.owner, r.name)) } },
     }));
+    void linkSearchResults();
   } catch (e) {
     if (seq !== ghSeq) return;
     setState((s) => ({ gh: { ...s.gh, search: { query: q, status: "error", ids: [], error: errText(e) } } }));
   }
+}
+
+// ---------------------------------------------------------------------------
+// Aplikasi yang sama di winget dan GitHub
+// ---------------------------------------------------------------------------
+/**
+ * Aplikasi terpasang yang sebenarnya sama dengan `appId` dari sumber lain: paket winget yang
+ * manifestnya menunjuk ke repo GitHub ini, atau sebaliknya. `undefined` bila tidak ada.
+ */
+export function linkedInstall(s: State, appId: string): string | undefined {
+  const ref = gh.parseGhAppId(appId);
+  if (ref) {
+    const repo = `${ref.owner}/${ref.repo}`.toLowerCase();
+    return Object.keys(s.installed).find((w) => !isGhId(w) && s.ghLinks[w]?.includes(repo));
+  }
+  const repos = s.ghLinks[appId];
+  if (!repos?.length) return undefined;
+  return Object.values(s.gh.records).find((r) => repos.includes(`${r.owner}/${r.repo}`.toLowerCase()) && s.installed[r.appId])?.appId;
+}
+
+const linking = new Set<string>();
+
+/** Baca repo GitHub dari manifest winget (sekali per paket, disimpan). */
+async function ensureLink(wingetId: string) {
+  if (state.mode !== "native" || state.ghLinks[wingetId] || linking.has(wingetId)) return;
+  linking.add(wingetId);
+  try {
+    const repos = await winget.githubRepos(wingetId);
+    setState((s) => ({ ghLinks: { ...s.ghLinks, [wingetId]: repos } }));
+  } catch {
+    /* coba lagi lain kali */
+  } finally {
+    linking.delete(wingetId);
+  }
+}
+
+/** Nama repo cocok dengan nama paket winget (atau bagian akhir ID-nya). */
+function sameName(repoName: string, wingetId: string, s: State): boolean {
+  const c = compactName(repoName);
+  if (c.length < 3) return false;
+  const app = s.apps[wingetId];
+  return (!!app && compactName(app.name) === c) || compactName(wingetId.split(".").pop() ?? "") === c;
+}
+
+/**
+ * Setelah pencarian: untuk hasil GitHub yang namanya sama dengan aplikasi winget terpasang (dan
+ * sebaliknya), periksa manifest winget-nya agar kedua kartu menunjukkan status yang sama.
+ */
+async function linkSearchResults() {
+  const s = state;
+  if (s.mode !== "native") return;
+  const todo: string[] = [];
+  const installedWinget = Object.keys(s.installed).filter((id) => !isGhId(id) && s.apps[id]?.source === "winget");
+  for (const g of s.gh.search.ids) {
+    const ref = gh.parseGhAppId(g);
+    if (!ref || s.installed[g]) continue;
+    for (const w of installedWinget) if (sameName(ref.repo, w, s)) todo.push(w);
+  }
+  for (const w of s.search.ids) {
+    if (s.installed[w]) continue;
+    for (const r of Object.values(s.gh.records)) if (sameName(r.repo, w, s)) todo.push(w);
+  }
+  for (const w of [...new Set(todo)].slice(0, 6)) await ensureLink(w);
 }
 
 function errText(e: unknown): string {
@@ -737,8 +819,12 @@ interface SelfSaved {
   latest?: string;
   notesUrl?: string;
   asset?: SelfUpdate["asset"];
-  /** Versi yang notifikasinya sudah pernah ditampilkan. */
-  notified?: string;
+  notes?: string;
+  publishedAt?: string;
+  /** Versi yang dipilih "Lewati versi ini": tidak ditawarkan lagi saat Winsta dibuka. */
+  skipped?: string;
+  /** "Ingatkan nanti": jangan tampilkan jendela versi baru sebelum waktu ini. */
+  remindAt?: number;
 }
 
 function readSelf(): SelfSaved {
@@ -761,23 +847,45 @@ function setSelf(patch: Partial<SelfUpdate>) {
   setState((s) => ({ self: { ...s.self, ...patch } }));
 }
 
+const REMIND_AFTER = 24 * 60 * 60 * 1000;
+
 function applySelf(r: SelfSaved, manual: boolean) {
   const newer = !!r.latest && compareVersions(r.latest, WINSTA_VERSION) > 0;
-  setSelf({ status: newer ? "available" : "current", latest: r.latest, notesUrl: r.notesUrl, asset: r.asset, checkedAt: r.checkedAt, error: undefined });
-  if (newer && (manual || readSelf().notified !== r.latest)) {
-    writeSelf({ ...readSelf(), notified: r.latest });
-    toast(
-      {
-        tone: "info",
-        title: tx("Winsta {v} tersedia", { v: r.latest! }),
-        body: tx("Kamu memakai versi {v}. Update dari Pengaturan, cukup satu klik.", { v: WINSTA_VERSION }),
-        action: { label: "Lihat", run: () => go("settings") },
-      },
-      12000,
-    );
+  setSelf({
+    status: newer ? "available" : "current", latest: r.latest, notesUrl: r.notesUrl, notes: r.notes,
+    publishedAt: r.publishedAt, asset: r.asset, checkedAt: r.checkedAt, error: undefined,
+  });
+  const saved = readSelf();
+  const wanted = manual || (saved.skipped !== r.latest && (saved.remindAt ?? 0) <= Date.now());
+  if (newer && wanted) {
+    showSelfUpdate();
   } else if (!newer && manual) {
     toast({ tone: "success", title: tx("Winsta sudah versi terbaru ({v})", { v: WINSTA_VERSION }) });
   }
+}
+
+/** Tampilkan jendela versi baru; bila dialog lain sedang terbuka, tunggu sampai ditutup. */
+function showSelfUpdate(tries = 0) {
+  if (state.self.status !== "available") return;
+  if (Object.keys(state.dialogs).length) {
+    if (tries < 40) window.setTimeout(() => showSelfUpdate(tries + 1), 3000);
+    return;
+  }
+  setState({ dialogs: { selfUpdate: true } });
+}
+
+/** "Ingatkan nanti": jendela versi baru muncul lagi paling cepat 24 jam lagi. */
+export function remindSelfLater() {
+  writeSelf({ ...readSelf(), remindAt: Date.now() + REMIND_AFTER });
+  closeDialogs();
+}
+
+/** "Lewati versi ini": versi ini tidak ditawarkan lagi saat Winsta dibuka (tetap ada di Pengaturan). */
+export function skipSelfVersion() {
+  const v = state.self.latest;
+  writeSelf({ ...readSelf(), skipped: v, remindAt: undefined });
+  closeDialogs();
+  if (v) toast({ tone: "info", title: tx("Winsta {v} dilewati", { v }), body: tx("Kamu tetap bisa memasangnya dari Pengaturan → Tentang.") });
 }
 
 /** Periksa rilis terbaru Winsta di GitHub. `manual`: dari tombol, abaikan jeda 6 jam. */
@@ -796,6 +904,8 @@ export async function checkSelfUpdate(manual = false) {
       checkedAt: Date.now(),
       latest: rel?.version,
       notesUrl: rel?.htmlUrl,
+      notes: rel?.notes,
+      publishedAt: rel?.publishedAt,
       asset: msi ? { url: msi.url, size: msi.size, digest: msi.digest } : undefined,
     };
     writeSelf({ ...readSelf(), ...result });
@@ -900,7 +1010,7 @@ export async function scanInstalled() {
         };
       } else {
         const name = p.name.replace(/…$/, "").trim();
-        unmanaged.push({ id: p.id, name, publisher: "", version: p.version, glyph: glyphOf(name), hue: hueOf(p.id), path: found, estKB });
+        unmanaged.push({ id: p.id, name, publisher: entry?.publisher ?? "", version: p.version, glyph: glyphOf(name), hue: hueOf(p.id), path: found, estKB });
       }
     }
     unmanaged.sort((a, b) => a.name.localeCompare(b.name));
@@ -1029,6 +1139,7 @@ export async function searchWinget(query: string) {
     const pkgs = await winget.search(q);
     if (seq !== searchSeq) return;
     setState((s) => ({ apps: withPackages(s.apps, pkgs), search: { query: q, status: "done", ids: pkgs.map((p) => p.id) } }));
+    void linkSearchResults();
   } catch (e) {
     if (seq !== searchSeq) return;
     setState({ search: { query: q, status: "error", ids: [], error: String(e) } });
@@ -1100,13 +1211,60 @@ export function rollbackApp(appId: string, opt: { version: string; fromArchive: 
   });
 }
 
-export function uninstallApp(appId: string, dropArchive: boolean, interactive = false) {
+export function uninstallApp(appId: string, dropArchive: boolean, interactive = false, restorePoint = false) {
   const inst = state.installed[appId];
   if (!inst) return;
   enqueue({
     kind: "uninstall", appId, targetVersion: inst.version, path: inst.path,
-    scope: inst.scope === "unknown" ? "auto" : inst.scope, dropArchive, interactive,
+    scope: inst.scope === "unknown" ? "auto" : inst.scope, dropArchive, interactive, restorePoint,
   });
+}
+
+/** Aplikasi di luar Winsta (dari daftar aplikasi Windows) sebagai entri yang bisa dibuka di dialog. */
+export function adoptOutside(id: string): App | undefined {
+  const u = state.unmanaged.find((x) => x.id === id);
+  if (!u) return state.apps[id];
+  if (!state.apps[id]) {
+    const app = { ...appFromPackage({ id, name: u.name, version: u.version, available: "", source: "" }), publisher: u.publisher };
+    setState((s) => ({ apps: { ...s.apps, [id]: app } }));
+  }
+  return state.apps[id];
+}
+
+/** Uninstall aplikasi di luar Winsta lewat entrinya di daftar aplikasi Windows (winget menjalankan uninstaller-nya). */
+export function uninstallOutside(id: string, opts: { interactive: boolean; restorePoint: boolean }) {
+  const u = state.unmanaged.find((x) => x.id === id);
+  if (!u || activeTaskFor(state, id)) return;
+  adoptOutside(id);
+  enqueue({
+    kind: "uninstall", appId: id, targetVersion: u.version, path: u.path ?? "", scope: "auto",
+    interactive: opts.interactive, restorePoint: opts.restorePoint,
+  });
+}
+
+/** Buat restore point sebelum uninstall. Gagal = tugas berhenti sebelum apa pun dihapus. */
+async function makeRestorePoint(t: Task) {
+  const name = state.apps[t.appId]?.name ?? t.appId;
+  patchTask(t.id, { phase: "Membuat restore point (izinkan di jendela Windows)", progress: 4 });
+  let status: string;
+  if (state.mode === "native") {
+    status = await system.restorePoint(`Winsta: sebelum uninstall ${name}`).catch((e) => `error: ${cleanError(e)}`);
+  } else {
+    await new Promise((r) => setTimeout(r, 900));
+    status = "created";
+  }
+  if (status === "created") {
+    patchTask(t.id, { restoreDone: true, progress: 8 });
+    return;
+  }
+  const why: Record<string, string> = {
+    limited: "Windows hanya membuat satu restore point tiap 24 jam, dan sudah ada yang dibuat hari ini.",
+    disabled: "Perlindungan sistem (System Protection) mati untuk drive C:.",
+    canceled: "Izin admin untuk membuat restore point ditolak.",
+  };
+  throw new Error(tx("Restore point tidak dibuat, jadi {name} belum dihapus. {why}", {
+    name, why: why[status] ? tx(why[status]) : status.replace(/^error:\s*/, ""),
+  }));
 }
 
 // ---------------------------------------------------------------------------
@@ -1177,7 +1335,7 @@ async function afterMove(t: Task) {
   }
   if (!items.length) return;
   setState({
-    cleanup: { appId: t.appId, name, publisher: app?.publisher ?? "", path: from, items, status: "ready", failed: [], reason: "move" },
+    cleanup: { appId: t.appId, name, publisher: app?.publisher ?? "", path: from, items, status: "ready", failed: [], reason: "move", reg: [], tree: {} },
     dialogs: { leftovers: true },
   });
 }
@@ -1353,44 +1511,127 @@ async function afterUninstall(r: Removed) {
         tone: "error",
         title: tx("{name} masih terdeteksi di Windows", { name: r.name }),
         body: tx("Uninstaller-nya tidak menghapus aplikasi secara diam-diam. Jalankan uninstaller dengan jendelanya sendiri, lalu ikuti langkahnya."),
-        action: !r.interactive && state.installed[r.appId]
+        action: r.interactive
+          ? undefined
+          : state.installed[r.appId]
           ? { label: tx("Uninstall dengan jendela installer"), run: () => uninstallApp(r.appId, false, true) }
+          : state.unmanaged.some((u) => u.id === r.appId)
+          ? { label: tx("Uninstall dengan jendela installer"), run: () => uninstallOutside(r.appId, { interactive: true, restorePoint: false }) }
           : undefined,
       }, 15000);
       return;
     }
   }
   let items: Leftover[] = [];
-  try {
-    items = state.mode === "native"
-      ? await invoke<Leftover[]>("find_leftovers", { name: r.name, publisher: r.publisher, path: r.path })
-      : demoLeftovers(r);
-  } catch {
+  let reg: RegLeftover[] = [];
+  if (state.mode === "native") {
+    const [files, keys] = await Promise.all([
+      invoke<Leftover[]>("find_leftovers", { name: r.name, publisher: r.publisher, path: r.path }).catch(() => [] as Leftover[]),
+      system.findRegistry(r.name, r.publisher, r.path).catch(() => [] as RegLeftover[]),
+    ]);
+    items = files;
+    reg = keys;
+  } else {
+    items = demoLeftovers(r);
+    reg = demoRegistry(r);
+  }
+  if (!items.length && !reg.length) {
+    toast({ tone: "success", title: tx("{name} terhapus bersih", { name: r.name }), body: tx("Tidak ada folder, shortcut, atau kunci registry yang tertinggal.") });
     return;
   }
-  if (!items.length) return;
-  setState({ cleanup: { ...r, items, status: "ready", failed: [], reason: "uninstall" }, dialogs: { leftovers: true } });
+  setState({ cleanup: { ...r, items, reg, tree: {}, status: "ready", failed: [], reason: "uninstall" }, dialogs: { leftovers: true } });
+  void loadCleanupTree();
 }
 
-export async function deleteLeftovers(paths: string[]) {
+/** Contoh sisa registry untuk mode demo. */
+function demoRegistry(r: Removed): RegLeftover[] {
+  const name = folderName(r.name);
+  const out: RegLeftover[] = [
+    { key: `HKEY_CURRENT_USER\\Software\\${name}`, kind: "app", values: 6, subkeys: 3, subkeyNames: ["Settings", "Recent", "Window"] },
+  ];
+  if (r.publisher) {
+    out.push({ key: `HKEY_LOCAL_MACHINE\\SOFTWARE\\${folderName(r.publisher)}\\${name}`, kind: "app", values: 3, subkeys: 1, subkeyNames: ["Capabilities"] });
+  }
+  out.push({ key: `HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\${name.toLowerCase()}.exe`, kind: "apppath", values: 2, subkeys: 0, subkeyNames: [] });
+  return out;
+}
+
+/** Isi tiap folder sisa (ukuran dan isi langsungnya) untuk pohon di dialog deep uninstall. */
+async function loadCleanupTree() {
   const c = state.cleanup;
-  if (!c || !paths.length) return;
+  if (!c) return;
+  const paths = c.items.filter((i) => i.kind !== "shortcut").map((i) => i.path);
+  if (!paths.length) return;
+  let nodes: TreeNode[];
+  if (state.mode === "native") {
+    nodes = await system.leftoverTree(paths).catch(() => [] as TreeNode[]);
+  } else {
+    await new Promise((r) => setTimeout(r, 300));
+    nodes = paths.map((path, i) => {
+      const children = i === 0
+        ? [{ name: "plugins", isDir: true, bytes: 38_000_000 }, { name: `${folderName(c.name)}.exe`, isDir: false, bytes: 21_500_000 }, { name: "locale", isDir: true, bytes: 6_200_000 }, { name: "uninstall.log", isDir: false, bytes: 48_000 }]
+        : [{ name: "cache", isDir: true, bytes: 92_000_000 }, { name: "settings.json", isDir: false, bytes: 4_100 }, { name: "logs", isDir: true, bytes: 1_300_000 }];
+      return { path, isDir: true, bytes: children.reduce((n, x) => n + x.bytes, 0), files: i === 0 ? 214 : 57, children, more: 0 };
+    });
+  }
+  setState((s) => (s.cleanup && s.cleanup.appId === c.appId
+    ? { cleanup: { ...s.cleanup, tree: { ...s.cleanup.tree, ...Object.fromEntries(nodes.map((n) => [n.path, n])) } } }
+    : {}));
+}
+
+/**
+ * Hapus sisa yang dipilih: folder dan file, lalu kunci registry (dicadangkan dulu ke .reg).
+ * Daftar dari dialog diperiksa ulang oleh Winsta sebelum apa pun dihapus.
+ */
+export async function deleteLeftovers(paths: string[], regKeys: string[] = []) {
+  const c = state.cleanup;
+  if (!c || (!paths.length && !regKeys.length)) return;
   setState({ cleanup: { ...c, status: "deleting" } });
   let failed: Cleanup["failed"] = [];
+  let backup = c.backup;
   if (state.mode === "native") {
-    try {
-      failed = await invoke<Cleanup["failed"]>("delete_leftovers", { paths, name: c.name, publisher: c.publisher, path: c.path });
-    } catch (e) {
-      failed = paths.map((p) => ({ path: p, reason: cleanError(e) }));
+    if (paths.length) {
+      try {
+        failed = await invoke<Cleanup["failed"]>("delete_leftovers", { paths, name: c.name, publisher: c.publisher, path: c.path });
+      } catch (e) {
+        failed = paths.map((p) => ({ path: p, reason: cleanError(e) }));
+      }
+    }
+    if (regKeys.length) {
+      try {
+        const r = await system.deleteRegistry(regKeys, c.name, c.publisher, c.path);
+        failed = [...failed, ...r.failed];
+        backup = r.backup;
+      } catch (e) {
+        failed = [...failed, ...regKeys.map((k) => ({ path: k, reason: cleanError(e) }))];
+      }
     }
   } else {
     await new Promise((r) => setTimeout(r, 600));
+    if (regKeys.length) backup = expandPath(`%LOCALAPPDATA%\\Winsta\\backup\\${folderName(c.name)}`);
   }
-  const removed = paths.length - failed.length;
-  setState({ cleanup: { ...c, status: "done", failed, items: c.items.filter((i) => !paths.includes(i.path) || failed.some((f) => f.path === i.path)) } });
+  const gone = (x: string, list: string[]) => list.includes(x) && !failed.some((f) => f.path === x);
+  const removedFiles = paths.filter((p) => gone(p, paths)).length;
+  const removedKeys = regKeys.filter((k) => gone(k, regKeys)).length;
+  setState({
+    cleanup: {
+      ...c, status: "done", failed, backup,
+      items: c.items.filter((i) => !gone(i.path, paths)),
+      reg: c.reg.filter((k) => !gone(k.key, regKeys)),
+    },
+  });
   if (!failed.length) {
     closeDialogs();
-    toast({ tone: "success", title: tx("Sisa {name} dibersihkan", { name: c.name }), body: tx("{n} folder dan file dihapus.", { n: removed }) });
+    toast({
+      tone: "success",
+      title: tx("Sisa {name} dibersihkan", { name: c.name }),
+      body: regKeys.length
+        ? tx("{n} folder dan file, {k} kunci registry dihapus. Cadangan registry: {backup}", { n: removedFiles, k: removedKeys, backup: backup ?? "" })
+        : tx("{n} folder dan file dihapus.", { n: removedFiles }),
+      action: backup && regKeys.length && state.mode === "native"
+        ? { label: tx("Buka cadangan"), run: () => void system.openPath(backup!).catch(() => {}) }
+        : undefined,
+    }, regKeys.length ? 12000 : undefined);
   }
 }
 
@@ -1401,7 +1642,8 @@ export function retryTask(id: string, patch: Partial<Task> = {}) {
   enqueue({
     kind: t.kind, appId: t.appId, targetVersion: t.targetVersion, fromVersion: t.fromVersion,
     path: t.path, fromPath: t.fromPath, scope: t.scope, uninstallFirst: t.uninstallFirst, oldRemoved: t.oldRemoved, pin: t.pin,
-    fromArchive: t.fromArchive, dropArchive: t.dropArchive, interactive: t.interactive, ...patch,
+    fromArchive: t.fromArchive, dropArchive: t.dropArchive, interactive: t.interactive,
+    restorePoint: t.restorePoint, restoreDone: t.restoreDone, ...patch,
   });
 }
 
@@ -1468,6 +1710,7 @@ async function runNativeQueue() {
       try {
         const app = state.apps[t.appId];
         const rec = state.gh.records[t.appId];
+        if (t.kind === "uninstall" && t.restorePoint && !currentTask(t).restoreDone) await makeRestorePoint(t);
         await runWinget(t);
         finish(t, true);
         if (currentTask(t).restart) markRestart(app?.name ?? t.appId);
@@ -1896,6 +2139,7 @@ function finish(taskIn: Task, ok: boolean, error?: string) {
       text = `${name} dihapus${task.path ? ` dari ${task.path}` : ""}${task.dropArchive ? " beserta arsipnya" : ""}`;
       if (demo) {
         const r: Removed = { appId: task.appId, name, publisher: app?.publisher ?? "", path: task.path, interactive: false };
+        if (state.unmanaged.some((u) => u.id === task.appId)) setState((s) => ({ unmanaged: s.unmanaged.filter((u) => u.id !== task.appId) }));
         window.setTimeout(() => void afterUninstall(r), 400);
       }
       break;
@@ -1958,12 +2202,68 @@ function finish(taskIn: Task, ok: boolean, error?: string) {
     log: [{ id: `${task.id}-log`, time: now, appId: task.appId, kind: task.kind, text, ok: true, from: task.fromVersion, to: target }, ...s.log].slice(0, 200),
   }));
   toast({ tone: "success", title: text, action });
+  noteAction();
+}
+
+// ---------------------------------------------------------------------------
+// Ajakan dukungan: sekali saja, setelah 5 tugas berhasil (install, update, rollback, uninstall,
+// atau pindah drive, dalam kombinasi apa pun), saat antrian sepi.
+// ---------------------------------------------------------------------------
+const SUPPORT_KEY = "winsta.support";
+export const SUPPORT_AFTER = 5;
+
+interface SupportSaved {
+  /** Jumlah tugas yang berhasil. */
+  actions?: number;
+  /** Nama lama (versi awal fitur ini hanya menghitung install). */
+  installs?: number;
+  /** Sudah pernah ditampilkan; tidak muncul lagi. */
+  asked?: boolean;
+}
+
+function readSupport(): SupportSaved {
+  try {
+    return JSON.parse(localStorage.getItem(SUPPORT_KEY) ?? "{}") as SupportSaved;
+  } catch {
+    return {};
+  }
+}
+
+function writeSupport(v: SupportSaved) {
+  try {
+    localStorage.setItem(SUPPORT_KEY, JSON.stringify(v));
+  } catch {
+    /* abaikan */
+  }
+}
+
+function noteAction() {
+  const saved = readSupport();
+  const actions = (saved.actions ?? saved.installs ?? 0) + 1;
+  writeSupport({ actions, asked: saved.asked });
+  if (!saved.asked && actions >= SUPPORT_AFTER) window.setTimeout(() => askSupport(), 2500);
+}
+
+/** Tampilkan ajakan bila Winsta sedang tidak sibuk: antrian kosong dan tidak ada dialog lain. */
+function askSupport(tries = 0) {
+  if (readSupport().asked) return;
+  const busy = state.tasks.some((t) => t.status === "running" || t.status === "queued") || Object.keys(state.dialogs).length > 0;
+  if (busy) {
+    // Coba lagi sebentar; bila tetap sibuk, tunggu aplikasi berikutnya selesai terpasang.
+    if (tries < 12) window.setTimeout(() => askSupport(tries + 1), 5000);
+    return;
+  }
+  writeSupport({ ...readSupport(), asked: true });
+  setState({ dialogs: { support: true } });
 }
 
 /** Tombol coba lagi yang paling mungkin berhasil untuk kegagalan ini. */
 export function retryAction(task: Task, error?: string): { label: string; run: () => void } {
   if (task.scope !== "auto" && /cakupan Otomatis|No applicable installer/i.test(error ?? "")) {
     return { label: "Coba lagi dengan cakupan Otomatis", run: () => retryTask(task.id, { scope: "auto" }) };
+  }
+  if (task.kind === "uninstall" && task.restorePoint && !task.restoreDone && /Restore point/i.test(error ?? "")) {
+    return { label: "Uninstall tanpa restore point", run: () => retryTask(task.id, { restorePoint: false }) };
   }
   if (task.kind === "uninstall" && !task.interactive && !isGhId(task.appId)) {
     return { label: "Uninstall dengan jendela installer", run: () => retryTask(task.id, { interactive: true }) };

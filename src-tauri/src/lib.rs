@@ -276,6 +276,90 @@ async fn delete_leftovers(paths: Vec<String>, name: String, publisher: String, p
     .await
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RegLeftoverDto {
+    key: String,
+    kind: String,
+    values: u32,
+    subkeys: u32,
+    subkey_names: Vec<String>,
+}
+
+/// Sisa aplikasi di registry (hanya membaca).
+#[tauri::command]
+async fn find_registry_leftovers(name: String, publisher: String, path: String) -> Result<Vec<RegLeftoverDto>, String> {
+    blocking(move || {
+        Ok(cleanup::find_registry_leftovers(&name, &publisher, &winget::expand_env(&path))?
+            .into_iter()
+            .map(|r| RegLeftoverDto { key: r.key, kind: r.kind.to_string(), values: r.values, subkeys: r.subkeys, subkey_names: r.subkey_names })
+            .collect())
+    })
+    .await
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RegDeleteDto {
+    failed: Vec<FailedDto>,
+    backup: String,
+}
+
+/// Hapus kunci registry sisa aplikasi. Dicadangkan dulu ke %LOCALAPPDATA%\Winsta\backup.
+#[tauri::command]
+async fn delete_registry_leftovers(keys: Vec<String>, name: String, publisher: String, path: String) -> Result<RegDeleteDto, String> {
+    blocking(move || {
+        let base = std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir);
+        let (failed, backup) = cleanup::delete_registry(&keys, &name, &publisher, &winget::expand_env(&path), &base.join("Winsta").join("backup"))?;
+        Ok(RegDeleteDto { failed: failed.into_iter().map(|(path, reason)| FailedDto { path, reason }).collect(), backup })
+    })
+    .await
+}
+
+/// Buat restore point Windows sebelum uninstall. Windows meminta izin admin.
+#[tauri::command]
+async fn create_restore_point(description: String) -> Result<String, String> {
+    blocking(move || cleanup::create_restore_point(&description)).await
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TreeChildDto {
+    name: String,
+    is_dir: bool,
+    bytes: u64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TreeNodeDto {
+    path: String,
+    is_dir: bool,
+    bytes: u64,
+    files: u64,
+    children: Vec<TreeChildDto>,
+    more: usize,
+}
+
+/// Isi folder sisa aplikasi untuk ditampilkan sebagai pohon (hanya membaca).
+#[tauri::command]
+async fn leftover_tree(paths: Vec<String>) -> Result<Vec<TreeNodeDto>, String> {
+    blocking(move || {
+        Ok(disk::tree(&paths, 30)
+            .into_iter()
+            .map(|n| TreeNodeDto {
+                path: n.path,
+                is_dir: n.is_dir,
+                bytes: n.bytes,
+                files: n.files,
+                children: n.children.into_iter().map(|c| TreeChildDto { name: c.name, is_dir: c.is_dir, bytes: c.bytes }).collect(),
+                more: n.more,
+            })
+            .collect())
+    })
+    .await
+}
+
 #[tauri::command]
 async fn winget_versions(id: String) -> Result<Vec<String>, String> {
     blocking(move || winget::versions(&id)).await
@@ -332,6 +416,12 @@ async fn winget_pin(id: String, pinned: bool) -> Result<(), String> {
     blocking(move || if pinned { winget::pin_add(&id) } else { winget::pin_remove(&id) }).await
 }
 
+/// Repo GitHub yang tercatat di manifest winget sebuah paket.
+#[tauri::command]
+async fn winget_github_repos(id: String) -> Result<Vec<String>, String> {
+    blocking(move || winget::github_repos(&id)).await
+}
+
 #[tauri::command]
 fn rollback_candidates(versions: Vec<String>, current: String, n: usize) -> Vec<String> {
     winget::rollback_candidates(&versions, &current, n)
@@ -361,6 +451,7 @@ struct LocationDto {
     name: String,
     path: String,
     size_kb: u64,
+    publisher: String,
 }
 
 /// Drive lokal dan removable beserta ruang kosongnya.
@@ -378,7 +469,7 @@ async fn system_drives() -> Result<Vec<DriveDto>, String> {
 /// Lokasi install yang dicatat Windows (registry Uninstall), dicocokkan dengan nama di `winget list`.
 #[tauri::command]
 async fn install_locations() -> Result<Vec<LocationDto>, String> {
-    blocking(|| Ok(system::install_locations()?.into_iter().map(|l| LocationDto { name: l.name, path: l.path, size_kb: l.size_kb }).collect())).await
+    blocking(|| Ok(system::install_locations()?.into_iter().map(|l| LocationDto { name: l.name, path: l.path, size_kb: l.size_kb, publisher: l.publisher }).collect())).await
 }
 
 #[derive(Serialize)]
@@ -428,6 +519,7 @@ pub fn run() {
             winget_list,
             winget_upgrades,
             winget_versions,
+            winget_github_repos,
             winget_install,
             winget_upgrade,
             winget_uninstall,
@@ -447,6 +539,10 @@ pub fn run() {
             gh_uninstall,
             find_leftovers,
             delete_leftovers,
+            find_registry_leftovers,
+            delete_registry_leftovers,
+            create_restore_point,
+            leftover_tree,
             self_update,
         ])
         .run(tauri::generate_context!())

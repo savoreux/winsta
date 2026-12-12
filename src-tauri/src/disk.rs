@@ -129,6 +129,62 @@ pub fn measure_all(paths: &[String], protected: &(dyn Fn(&Path) -> bool + Sync),
         .collect()
 }
 
+/// Satu isi folder untuk pohon file di dialog deep uninstall.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TreeChild {
+    pub name: String,
+    pub is_dir: bool,
+    pub bytes: u64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct TreeNode {
+    pub path: String,
+    pub is_dir: bool,
+    pub bytes: u64,
+    pub files: u64,
+    /// Isi langsung folder (terbesar dulu), paling banyak `max_children`.
+    pub children: Vec<TreeChild>,
+    /// Jumlah isi yang tidak ditampilkan.
+    pub more: usize,
+}
+
+/// Ringkas isi beberapa path: ukuran total dan isi langsungnya. Tidak mengikuti link.
+pub fn tree(paths: &[String], max_children: usize) -> Vec<TreeNode> {
+    paths
+        .iter()
+        .map(|p| {
+            let path = Path::new(p);
+            let meta = fs::symlink_metadata(path);
+            match meta {
+                Ok(m) if m.is_dir() && !is_link(&m) => {
+                    let mut children: Vec<TreeChild> = fs::read_dir(path)
+                        .map(|rd| {
+                            rd.flatten()
+                                .filter_map(|e| {
+                                    let m = fs::symlink_metadata(e.path()).ok()?;
+                                    if is_link(&m) {
+                                        return None;
+                                    }
+                                    let bytes = if m.is_dir() { folder_size(&e.path(), MAX_ENTRIES / 8).0 } else { m.len() };
+                                    Some(TreeChild { name: e.file_name().to_string_lossy().to_string(), is_dir: m.is_dir(), bytes })
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    children.sort_by(|a, b| b.bytes.cmp(&a.bytes).then(a.name.cmp(&b.name)));
+                    let (bytes, files, _) = folder_size(path, MAX_ENTRIES);
+                    let more = children.len().saturating_sub(max_children);
+                    children.truncate(max_children);
+                    TreeNode { path: p.clone(), is_dir: true, bytes, files, children, more }
+                }
+                Ok(m) => TreeNode { path: p.clone(), is_dir: false, bytes: m.len(), files: 1, children: vec![], more: 0 },
+                Err(_) => TreeNode { path: p.clone(), is_dir: false, bytes: 0, files: 0, children: vec![], more: 0 },
+            }
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -138,6 +194,23 @@ mod tests {
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn tree_lists_largest_children_first() {
+        let d = tmp("tree");
+        fs::write(d.join("small.txt"), vec![0u8; 10]).unwrap();
+        fs::create_dir_all(d.join("big")).unwrap();
+        fs::write(d.join("big/x.bin"), vec![0u8; 900]).unwrap();
+        fs::write(d.join("mid.bin"), vec![0u8; 100]).unwrap();
+        let t = tree(&[d.to_string_lossy().to_string()], 2);
+        assert_eq!(t[0].bytes, 1010);
+        assert_eq!(t[0].children.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), vec!["big", "mid.bin"]);
+        assert!(t[0].children[0].is_dir);
+        assert_eq!(t[0].more, 1);
+        let f = tree(&[d.join("small.txt").to_string_lossy().to_string()], 5);
+        assert!(!f[0].is_dir && f[0].bytes == 10);
+        let _ = fs::remove_dir_all(&d);
     }
 
     #[test]
